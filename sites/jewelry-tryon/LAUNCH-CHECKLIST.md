@@ -5,11 +5,12 @@ Verified locally 2026-12-07: `pnpm check` passed, `docker compose build` produce
 migrations applied, `/healthz` ok, full studio flow green in the container
 (upload → 5 outputs, ZIP, quota 429 on 4th batch, budget 402 over cap).
 
-No Stripe at launch: `site.config.ts` has `products: []`, signup bonus 0, free
-guest quota only. Without products no checkout session can start; the Stripe
-provider code is inert scaffolding with dummy test placeholders. Effect: nobody
-can pay, nobody is charged, failed batches cost nothing. Paid packs = add products
-+ real keys + re-verify the money path before launch.
+No Stripe at launch: `billing.provider = waffo` with `products: [studio-100]`
+($19 one-time, 100 credits). Without `WAFFO_*` store creds + customer sign-in,
+checkout returns `503 checkout_unavailable`, so nobody can pay and nobody is
+charged; failed free batches cost nothing. Paid pack launch = set Waffo test
+creds + sign-in, verify checkout → webhook → `paid` → +100 credits, then switch
+to `WAFFO_MODE=prod` (see `docs/live/waffo-one-time.md`).
 
 ## 1. Domain (GoDaddy → Cloudflare) — owner does this in browser
 
@@ -51,6 +52,10 @@ Copy from `.env.example`, chmod 600, fill (see KEYS-NEEDED.md for who provides w
       `GPT_IMAGE_API_KEY` (model `gpt-image-2.5`); optional text LLM
       `OPENAI_BASE_URL`/`OPENAI_API_KEY` for scene copy.
 - [ ] Remove `UPSTREAM_MOCK`; keep `MAIL_LOG=1` only if mail creds are absent.
+- [ ] Paid pack (optional at launch): `WAFFO_MODE=test` + merchant/store/product
+      IDs + private-key base64 (see KEYS-NEEDED.md); plus sign-in (mail or
+      Google). Verify `POST /api/billing/checkout` → sandbox pay → webhook 200
+      → order `paid` → +100 credits before using `prod`.
 
 ## 5. Deploy (from main, on the VPS)
 

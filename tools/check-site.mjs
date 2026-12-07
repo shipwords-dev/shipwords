@@ -20,7 +20,6 @@ const REQUIRED_ROUTES = [
   'src/routes/sitemap[.]xml.ts',
   'src/routes/robots[.]txt.ts',
   'src/routes/llms[.]txt.ts',
-  'src/routes/api/webhooks/stripe.ts',
   'src/routes/api/auth/$.ts',
 ];
 // Policy pages: required by payment providers and for complaints. Text lives in messages/legal; the template has TODO placeholders.
@@ -222,6 +221,13 @@ export function checkSite(dir) {
   }
   for (const route of REQUIRED_ROUTES) {
     if (!fs.existsSync(path.join(dir, route))) problems.push(`Missing route ${route}`);
+  }
+  if (
+    !['stripe', 'paypal', 'waffo'].some((name) =>
+      fs.existsSync(path.join(dir, 'src/routes/api/webhooks', `${name}.ts`)),
+    )
+  ) {
+    problems.push('Missing a payment webhook route');
   }
   if (!isTemplate && fs.existsSync(path.join(dir, 'compose.yaml'))) {
     const compose = fs.readFileSync(path.join(dir, 'compose.yaml'), 'utf8');

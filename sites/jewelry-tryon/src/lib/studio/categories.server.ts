@@ -18,11 +18,11 @@ export const CATEGORIES = {
 export type StudioCategory = keyof typeof CATEGORIES;
 
 export function normCategory(v: unknown): StudioCategory {
-  return typeof v === 'string' && v in CATEGORIES ? (v as StudioCategory) : 'other';
+  return typeof v === 'string' && Object.hasOwn(CATEGORIES, v) ? (v as StudioCategory) : 'other';
 }
 
 export interface Scene {
-  kind: 'white' | 'use' | 'scale' | 'detail';
+  kind: 'white' | 'use' | 'scale' | 'detail' | 'ghost';
   title: string;
   sub: string;
   prompt: string;
@@ -87,6 +87,24 @@ export function fallbackScenes(category: StudioCategory): Scene[] {
   ];
 }
 
+/** The paid pack substitutes a ghost mannequin display for the free size-reference image. */
+export function paidStudioScenes(category: StudioCategory): Scene[] {
+  const item = CATEGORY_LABEL[category];
+  return fallbackScenes(category).map((scene) =>
+    scene.kind !== 'scale'
+      ? scene
+      : {
+          kind: 'ghost',
+          title: 'Invisible mannequin',
+          sub: 'Neutral studio display',
+          prompt: `Show the exact reference ${item} held in its natural worn shape on an invisible mannequin.
+      If the object cannot plausibly float, use a colorless support entirely hidden behind it.
+      The product alone is visible. Preserve its materials, stone count, shape, scale and design.
+      No person, skin, visible stand, lettering, or added jewelry. Use a soft neutral studio backdrop.`,
+        },
+  );
+}
+
 /** Prompt sent to /v1/images/generations for a real shot (original photo passed as reference by the caller). */
 export function imagePrompt(scene: Scene, category: StudioCategory): string {
   const cat = CATEGORIES[category].label;
@@ -104,7 +122,8 @@ export function bodyPrompt(category: StudioCategory): string {
     sunglasses: 'a close-up of a person\u2019s face, eyes and nose bridge, no glasses and no sunglasses',
     shoes: 'a bare human foot and lower leg on a neutral surface, no shoes and no socks',
     hat: 'a person\u2019s bare head and hair, no hat and no accessories',
-    apparel: 'a person\u2019s torso in plain neutral clothing with no patterns or logos, standing, no outerwear',
+    apparel:
+      'a person\u2019s torso in plain neutral clothing with no patterns or logos, standing, no outerwear',
     bag: 'a person\u2019s shoulder and torso in neutral clothing, empty hands, no bag',
     other: 'a clean neutral studio scene with empty space for a product',
   };

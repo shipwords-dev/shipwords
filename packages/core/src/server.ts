@@ -13,9 +13,10 @@ import {
 import { PayPalProvider } from './billing/paypal';
 import type { PaymentProvider } from './billing/provider';
 import { StripeProvider } from './billing/stripe';
+import { WaffoProvider } from './billing/waffo';
 import { getBalance } from './credits/ledger';
 import { createDb, type Db } from './db/client';
-import { type Mailer, mailerFromEnv } from './email/mailer';
+import { canSendMail, type Mailer, mailerFromEnv } from './email/mailer';
 import type { CoreEnv } from './env';
 import { errorResponse, json } from './http';
 import { authorizeGuest } from './quota/guest';
@@ -36,6 +37,16 @@ function required(env: CoreEnv, name: keyof CoreEnv): string {
 }
 
 function createProvider(site: SiteConfig, env: CoreEnv): PaymentProvider {
+  if (site.billing.provider === 'waffo') {
+    return new WaffoProvider({
+      merchantId: env.WAFFO_MERCHANT_ID,
+      privateKey: Buffer.from(env.WAFFO_PRIVATE_KEY_BASE64 ?? '', 'base64').toString('utf8'),
+      storeId: env.WAFFO_STORE_ID,
+      productId: env.WAFFO_PRODUCT_ID,
+      mode: env.WAFFO_MODE,
+      products: site.products,
+    });
+  }
   if (site.billing.provider === 'paypal') {
     return new PayPalProvider({
       clientId: required(env, 'PAYPAL_CLIENT_ID'),
@@ -52,6 +63,21 @@ function createProvider(site: SiteConfig, env: CoreEnv): PaymentProvider {
     automaticTax: site.billing.automaticTax,
   });
 }
+
+export function waffoReady(env: CoreEnv) {
+  return Boolean(
+    (env.WAFFO_MODE === 'prod' || env.WAFFO_MODE === 'test') &&
+      env.WAFFO_MERCHANT_ID &&
+      env.WAFFO_PRIVATE_KEY_BASE64 &&
+      env.WAFFO_STORE_ID &&
+      env.WAFFO_PRODUCT_ID,
+  );
+}
+
+export const accountSignInAvailable = (env: CoreEnv) =>
+  Boolean(canSendMail(env) || (env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET));
+
+export const waffoCheckoutAvailable = (env: CoreEnv) => waffoReady(env) && accountSignInAvailable(env);
 
 export interface CoreOptions {
   log?: Logger;
@@ -105,7 +131,12 @@ export function createCore(site: SiteConfig, options: CoreOptions = {}) {
     handleAuth: (request: Request) => context().auth.handler(request),
 
     billing: {
-      checkout: (request: Request) => handleCheckout(context().billing, request),
+      checkout: (request: Request) => {
+        if (site.billing.provider === 'waffo' && !waffoCheckoutAvailable(context().env)) {
+          return errorResponse(503, 'checkout_unavailable');
+        }
+        return handleCheckout(context().billing, request);
+      },
       sync: (request: Request) => handleSyncOrder(context().billing, request),
       portal: (request: Request) => handlePortal(context().billing, request),
       receipt: (request: Request) => handleReceipt(context().billing, request),

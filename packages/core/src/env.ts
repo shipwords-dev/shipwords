@@ -18,6 +18,11 @@ export interface CoreEnv {
   /** Configure the set matching billing.provider in site.config.ts. */
   STRIPE_SECRET_KEY?: string;
   STRIPE_WEBHOOK_SECRET?: string;
+  WAFFO_MERCHANT_ID?: string;
+  WAFFO_PRIVATE_KEY_BASE64?: string;
+  WAFFO_STORE_ID?: string;
+  WAFFO_PRODUCT_ID?: string;
+  WAFFO_MODE?: 'test' | 'prod';
   PAYPAL_CLIENT_ID?: string;
   PAYPAL_CLIENT_SECRET?: string;
   PAYPAL_WEBHOOK_ID?: string;

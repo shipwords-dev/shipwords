@@ -20,7 +20,17 @@ for local dev). Ask the owner privately (chat), never in files or tickets.
 
 ## Explicitly NOT needed at launch
 
-- Stripe / PayPal: no products, no checkout. Dummy test placeholders only.
-  Real payment keys are required only if paid packs launch later.
+- Stripe / PayPal: unused (`billing.provider = waffo`). Leave their keys empty.
 - Google OAuth, reCAPTCHA, R2, GA4/Rybbit: all optional at launch; the free
   studio flow (cookie quota + server budget cap) needs none of them.
+
+## Needed only when the paid pack launches
+
+- Waffo one-time pack (`studio-100`, $19 / 100 credits, webhook
+  `/api/webhooks/waffo`; details in `docs/live/waffo-one-time.md`) — owner
+  pastes privately, never in git: `WAFFO_MODE=test` first (sandbox, no real
+  charge), then `prod`; `WAFFO_MERCHANT_ID`, `WAFFO_PRIVATE_KEY_BASE64`
+  (`base64 -i key.pem | tr -d '\n'`), `WAFFO_STORE_ID`, `WAFFO_PRODUCT_ID`
+  (verified TryOnStudio store + product). Checkout also needs customer sign-in
+  (Cloudflare mail or Google OAuth; locally `MAIL_LOG=1` counts). Verify
+  checkout → webhook → `paid` → +100 credits before switching to `prod`.

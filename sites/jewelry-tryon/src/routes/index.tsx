@@ -1,11 +1,15 @@
 import { pageHead } from '@shipwords/core/seo';
-import { createFileRoute } from '@tanstack/react-router';
-import { useEffect, useState } from 'react';
+import { createFileRoute, getRouteApi } from '@tanstack/react-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { authClient } from '~/lib/auth';
 import { m } from '~/paraglide/messages.js';
+import { Plans } from '~/site/pricing';
 import site from '../../site.config';
 
+const root = getRouteApi('__root__');
+
 // Jewelry studio home: 1 flat product photo in, 4 studio shots out.
-// Free flow, no sign-in: cookie quota (3 batches) + server budget cap ($15).
+// The studio has a guest trial and a signed-in credits checkout.
 // Copy lives here in English (production ships English only).
 
 export const Route = createFileRoute('/')({
@@ -56,6 +60,7 @@ interface StudioItem {
 }
 
 interface StudioResult {
+  paid?: boolean;
   batchId: string;
   demo: boolean;
   kind: string;
@@ -74,6 +79,10 @@ interface Status {
 }
 
 function StudioPage() {
+  const config = root.useLoaderData();
+  const session = authClient(config.googleClientId).useSession();
+  const [useCredits, setUseCredits] = useState(false);
+  const previousRequest = useRef<{ files: File[]; kind: string; id: string } | null>(null);
   const [kind, setKind] = useState('ring');
   const [files, setFiles] = useState<File[]>([]);
   const [previews, setPreviews] = useState<string[]>([]);
@@ -82,62 +91,44 @@ function StudioPage() {
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function refresh() {
+  const refresh = useCallback(async () => {
     try {
       const r = await fetch('/api/studio/status');
       setStatus(await r.json());
     } catch {
       /* status bar stays blank until the server answers */
     }
-  }
+  }, []);
 
   useEffect(() => {
     void refresh();
-  }, []);
+  }, [refresh]);
+
+  useEffect(() => {
+    const urls = files.map((file) => URL.createObjectURL(file));
+    setPreviews(urls);
+    return () => {
+      for (const url of urls) URL.revokeObjectURL(url);
+    };
+  }, [files]);
 
   function pick(list: FileList | null) {
-    const arr = Array.from(list ?? []).slice(0, 5);
-    setFiles(arr);
-    setPreviews(arr.map((f) => URL.createObjectURL(f)));
+    if (!list?.length) return;
+    setError(list.length > 5 ? 'Only the first five photos were selected.' : null);
+    setFiles(Array.from(list).slice(0, 5));
   }
 
-  function sampleFile(): Promise<File> {
-    const c = document.createElement('canvas');
-    c.width = 800;
-    c.height = 800;
-    const x = c.getContext('2d')!;
-    x.fillStyle = '#f4f1ea';
-    x.fillRect(0, 0, 800, 800);
-    x.fillStyle = '#d9c07a';
-    x.fillRect(330, 110, 140, 580);
-    x.fillStyle = '#2b2620';
-    x.beginPath();
-    x.arc(400, 400, 180, 0, 7);
-    x.fill();
-    x.strokeStyle = '#d9c07a';
-    x.lineWidth = 10;
-    x.beginPath();
-    x.arc(400, 400, 150, 0, 7);
-    x.stroke();
-    x.strokeStyle = '#efe6cf';
-    x.lineWidth = 6;
-    x.beginPath();
-    x.moveTo(400, 400);
-    x.lineTo(400, 290);
-    x.moveTo(400, 400);
-    x.lineTo(475, 430);
-    x.stroke();
-    x.fillStyle = '#6b6259';
-    x.font = '36px Arial';
-    x.textAlign = 'center';
-    x.fillText('SAMPLE WATCH', 400, 730);
-    return new Promise((resolve) =>
-      c.toBlob(
-        (b) => resolve(new File([b!], 'sample-watch.jpg', { type: 'image/jpeg' })),
-        'image/jpeg',
-        0.9,
-      ),
-    );
+  async function loadSample() {
+    try {
+      const response = await fetch('/ring-flat.webp');
+      if (!response.ok) throw new Error();
+      setFiles([new File([await response.blob()], 'emerald-ring.webp', { type: 'image/webp' })]);
+      setKind('ring');
+      setUseCredits(false);
+      setError(null);
+    } catch {
+      setError('The sample could not load. Try again or choose your own photo.');
+    }
   }
 
   async function run(list: File[]) {
@@ -153,16 +144,26 @@ function StudioPage() {
     setRunning(true);
     try {
       const fd = new FormData();
-      list.slice(0, 5).forEach((f) => fd.append('images', f));
+      for (const photo of list) fd.append('images', photo);
       fd.append('kind', kind);
+      if (useCredits) {
+        if (previousRequest.current?.files !== list || previousRequest.current.kind !== kind) {
+          previousRequest.current = { files: list, kind, id: crypto.randomUUID() };
+        }
+        fd.append('billing', 'credits');
+        fd.append('requestId', previousRequest.current.id);
+      }
       const r = await fetch('/api/studio/generate', { method: 'POST', body: fd });
       const j = (await r.json()) as StudioResult & { error?: string };
-      if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      if (!r.ok) {
+        if (r.status < 500 && r.status !== 409) previousRequest.current = null;
+        throw new Error(j.error || `HTTP ${r.status}`);
+      }
+      previousRequest.current = null;
       setResult(j);
-      setFiles(list);
       void refresh();
     } catch (e) {
-      setError(`${e instanceof Error ? e.message : 'Generate failed'} — you can retry.`);
+      setError(e instanceof Error ? e.message : 'We could not make your studio images.');
     } finally {
       setRunning(false);
     }
@@ -170,112 +171,188 @@ function StudioPage() {
 
   return (
     <>
-      <section className="tool" id="tool">
-        <h1>One flat photo in. Four studio shots out.</h1>
-        <p className="lead">
-          White-bg main · in-use · size compare · detail macro — for rings, necklaces, watches,
-          bags, shoes, apparel and more. No sign-in. 3 free batches per visitor. Max 5 photos per
-          batch. ZIP downloads everything.
-        </p>
+      <section className="studio-hero" aria-labelledby="studio-title">
+        <div className="studio-hero-copy">
+          <h1 id="studio-title">Studio photos for your jewelry.</h1>
+          <p>
+            Turn a single product photo into on-model, white-background, size reference and detail shots for
+            your listings.
+          </p>
+          <div className="studio-hero-actions">
+            <a className="primary studio-link" href="#tool">
+              Create studio photos
+            </a>
+            <a className="studio-text-link" href="#pricing">
+              See pricing
+            </a>
+          </div>
+        </div>
+        <figure className="studio-hero-figure">
+          <div className="studio-contact-sheet">
+            <figure>
+              <img
+                src="/ring-flat.webp"
+                alt="A gold emerald ring photographed on cream paper"
+                width="724"
+                height="724"
+              />
+              <figcaption>Flat photo</figcaption>
+            </figure>
+            <figure>
+              <img
+                src="/ring-worn.webp"
+                alt="An emerald signet ring worn on a hand"
+                width="724"
+                height="724"
+                fetchPriority="high"
+              />
+              <figcaption>On model</figcaption>
+            </figure>
+            <figure>
+              <img
+                src="/ring-white.webp"
+                alt="An emerald ring against a plain white background"
+                width="724"
+                height="724"
+              />
+              <figcaption>White background</figcaption>
+            </figure>
+          </div>
+          <figcaption className="studio-figure-note">Illustrative styling example</figcaption>
+        </figure>
+      </section>
 
+      <section className="studio-workbench" id="tool" aria-labelledby="workbench-title">
+        <header className="studio-section-heading">
+          <h2 id="workbench-title">Create your studio set</h2>
+          <p>
+            {status
+              ? `${status.quota.left} of ${status.quota.free} free batches left`
+              : 'Checking free batches…'}
+          </p>
+        </header>
         <form
-          className="tool-form"
-          onSubmit={(e) => {
-            e.preventDefault();
+          className="studio-form"
+          aria-busy={running}
+          onSubmit={(event) => {
+            event.preventDefault();
             void run(files);
           }}
         >
-          <label htmlFor="studio-files">1 · Upload product flat photo (max 5)</label>
-          <input
-            id="studio-files"
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-            multiple
-            onChange={(e) => pick(e.target.files)}
-          />
-          {previews.length > 0 && (
-            <div className="references">
-              {previews.map((src) => (
-                <img key={src} src={src} alt="Upload preview" width={64} height={64} />
-              ))}
-            </div>
-          )}
-          <p>2 · Category</p>
-          <div className="tool-chips" role="group" aria-label="Category">
-            {CATS.map(([k, label]) => (
-              <button
-                key={k}
-                type="button"
-                className={kind === k ? 'chip on' : 'chip'}
-                onClick={() => setKind(k)}
-              >
-                {label}
+          <fieldset disabled={running} className="studio-controls">
+            <div className="studio-upload-area">
+              <label className="studio-upload" htmlFor="studio-files">
+                <svg
+                  viewBox="0 0 24 24"
+                  width="25"
+                  height="25"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  aria-hidden="true"
+                >
+                  <path d="M12 15V4m-4 4 4-4 4 4M5 15v4h14v-4" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+                <strong>
+                  {files.length
+                    ? `${files.length} ${files.length === 1 ? 'photo' : 'photos'} selected`
+                    : 'Choose product photos'}
+                </strong>
+                <span>JPG, PNG or WebP · up to 5 photos</span>
+                <input
+                  id="studio-files"
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  multiple
+                  onChange={(event) => pick(event.target.files)}
+                />
+              </label>
+              {previews.length > 0 && (
+                <div className="references">
+                  {previews.map((src, index) => (
+                    <img
+                      key={src}
+                      src={src}
+                      alt={files[index]?.name ?? 'Upload preview'}
+                      width="64"
+                      height="64"
+                    />
+                  ))}
+                </div>
+              )}
+              <button type="button" className="studio-text-link" onClick={() => void loadSample()}>
+                Load the sample ring
               </button>
-            ))}
-          </div>
-          <button type="submit" className="primary" disabled={running}>
-            {running ? 'Generating…' : 'Generate 4 shots'}
-          </button>
-          <button
-            type="button"
-            className="button"
-            disabled={running}
-            onClick={() => {
-              setKind('watch');
-              void sampleFile().then((f) => {
-                setPreviews([URL.createObjectURL(f)]);
-                void run([f]);
-              });
-            }}
-          >
-            Try a sample product (no upload needed)
-          </button>
-          <button
-            type="button"
-            className="button"
-            disabled={!result}
-            onClick={() => result && (window.location.href = result.zipUrl)}
-          >
-            Download ZIP of last batch
-          </button>
-          <button
-            type="button"
-            className="button"
-            disabled={!result || running}
-            onClick={() => void run(files)}
-          >
-            Retry last batch
-          </button>
-          {error && <p className="error">{error}</p>}
-          <p className="muted">
-            {status
-              ? `${status.demo ? 'DEMO composites' : 'LIVE images'} · Free left: ${status.quota.left}/${status.quota.free} · Spent $${status.budget.totalCost.toFixed(2)} / $${status.budget.limit}`
-              : 'Loading quota…'}
-          </p>
+            </div>
+            <div className="studio-settings">
+              <p className="studio-field-label" id="category-label">
+                Product category
+              </p>
+              <fieldset className="tool-chips" aria-labelledby="category-label">
+                {CATS.map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={kind === value}
+                    className={kind === value ? 'chip on' : 'chip'}
+                    onClick={() => setKind(value)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </fieldset>
+              {config.checkoutAvailable && session.data && (
+                <label className="studio-credit-option">
+                  <input
+                    type="checkbox"
+                    checked={useCredits}
+                    onChange={(event) => setUseCredits(event.target.checked)}
+                  />
+                  Use purchased credits · 4 per product photo
+                </label>
+              )}
+              <button type="submit" className="primary studio-generate" disabled={!files.length}>
+                {running
+                  ? 'Creating studio images…'
+                  : useCredits
+                    ? `Generate · ${files.length * 4} credits`
+                    : 'Generate studio images'}
+              </button>
+              {error && (
+                <p className="error" role="alert">
+                  {error}
+                </p>
+              )}
+            </div>
+          </fieldset>
         </form>
 
         {result && (
-          <div className="results" id="results">
-            <div className="job">
-              <p className="job-prompt">
-                Batch {result.batchId} · {result.kind} · {result.demo ? 'DEMO composites' : 'LIVE API'}
-                {result.writing?.llm ? ` · ✍️ ${result.writing.model}` : ''} · quota left{' '}
-                {result.quota.left} · <a href={result.zipUrl}>ZIP</a>
-              </p>
-              {result.writing?.copy && <p className="muted">{result.writing.copy}</p>}
+          <div className="studio-results" id="results" aria-live="polite">
+            <div className="studio-section-heading">
+              <h2>Your studio images</h2>
+              <a className="button studio-link" href={result.zipUrl}>
+                Download ZIP
+              </a>
             </div>
-            {result.items.map((it) => (
-              <div className="job" key={it.source}>
-                <p className="job-prompt">
-                  Source {it.source} · {it.fileName}
-                </p>
+            {Boolean(result.images?.failed) && (
+              <p className="muted">
+                Some images could not be generated.{' '}
+                {result.paid
+                  ? 'The ZIP contains the available files.'
+                  : 'Illustrated fallbacks are labeled below.'}
+              </p>
+            )}
+            {result.items.map((item) => (
+              <div className="studio-result-group" key={item.source}>
+                <h3>{item.fileName}</h3>
                 <div className="shots">
-                  {it.outputs.map((o) => (
-                    <figure className="shot" key={o.url}>
-                      <img loading="lazy" src={o.url} alt={o.label} />
+                  {item.outputs.map((output) => (
+                    <figure className="shot" key={output.url}>
+                      <img loading="lazy" src={output.url} alt={output.label} />
                       <figcaption>
-                        {o.label}
-                        {o.generated ? ' · live' : ''}
+                        {output.label}
+                        {output.generated === false ? ' · Preview' : ''}
                       </figcaption>
                     </figure>
                   ))}
@@ -286,22 +363,18 @@ function StudioPage() {
         )}
       </section>
 
-      <section className="content">
-        <h2>How it works</h2>
-        <ol>
-          <li>Upload 1 flat product photo (white background works best).</li>
-          <li>Pick the category so the in-use shot lands on the right body part.</li>
-          <li>Download the 4 shots or the whole batch as ZIP.</li>
-        </ol>
-      </section>
-
-      <section className="content" id="pricing">
-        <h2>Free quota</h2>
-        <p>
-          3 batches per visitor, no sign-in, no checkout. Each batch holds up to 5 photos and
-          returns 4 studio shots per photo. Generation spend is capped at $15 server-wide; when the
-          cap is reached new batches pause until the owner raises it.
-        </p>
+      <section className="studio-pricing" id="pricing" aria-labelledby="pricing-heading">
+        <div>
+          <h2 id="pricing-heading">From a test shot to a full shop</h2>
+          <p>
+            Start with three free batches. Use an image pack for more listings, with four studio shots per
+            product photo.
+          </p>
+          <a href="#tool" className="studio-text-link">
+            Try the studio free
+          </a>
+        </div>
+        <Plans />
       </section>
     </>
   );

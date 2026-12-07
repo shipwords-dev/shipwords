@@ -27,6 +27,9 @@ importers:
 
   packages/core:
     dependencies:
+      '@waffo/pancake-ts':
+        specifier: 0.28.0
+        version: 0.28.0
       better-auth:
         specifier: 1.7.14
         version: 1.7.14(@tanstack/react-start@1.169.4(esbuild@0.28.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rolldown@1.2.15)(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)))(drizzle-kit@0.31.11)(drizzle-orm@0.45.4(@cloudflare/workers-types@5.20261027.1)(@electric-sql/pglite@0.5.16)(@types/pg@8.23.1)(kysely@0.29.7)(pg@8.23.1))(pg@8.23.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vitest@4.1.12(@types/node@26.6.6)(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)))
@@ -2057,6 +2060,10 @@ packages:
 
   '@vitest/utils@4.1.12':
     resolution: {integrity: sha512-Q3awXrwOfEV+qc3WmO5ONyE0yO7Q1gQ9/oyHxGLZ/pl7N3NO/ZztqQwKLuwMkV+CA1JYSIeO3gkHnRDIo4AVaA==}
+
+  '@waffo/pancake-ts@0.28.0':
+    resolution: {integrity: sha512-0pR9qkXY7z2wSusFT55ZO2aviMNArxSS/pCpItkFgDCmVWzieV1GNSqCQCZqw/t7AkWUToxkTZhhylfypb/vcA==}
+    engines: {node: '>=20.0.0'}
 
   '@yir-ai/sdk@0.15.0':
     resolution: {integrity: sha512-RPGOM0FNKCQt5h5611XhtZetM6SWzoPgl44A6jnrKoAOWdZVpDl1jdYpg0KFlZqAAIKOu3jFhaR1zAT/zu/CPg==}
@@ -4721,6 +4728,8 @@ snapshots:
       '@vitest/pretty-format': 4.1.12
       convert-source-map: 2.0.0
       tinyrainbow: 3.2.0
+
+  '@waffo/pancake-ts@0.28.0': {}
 
   '@yir-ai/sdk@0.15.0':
     dependencies:

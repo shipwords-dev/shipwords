@@ -1,16 +1,14 @@
-import { createFileRoute } from '@tanstack/react-router';
+import { createHmac, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { InsufficientCreditsError, spendCredits } from '@shipwords/core/credits/ledger';
+import { createFileRoute } from '@tanstack/react-router';
 import sharp from 'sharp';
-import {
-  bodyPrompt,
-  imagePrompt,
-  normCategory,
-} from '~/lib/studio/categories.server';
+import { core } from '~/core.server';
+import { bodyPrompt, imagePrompt, normCategory, paidStudioScenes } from '~/lib/studio/categories.server';
 import { compositeOnto, cutoutWhiteBg, demoSvg, rawRGBA } from '~/lib/studio/compose.server';
-import { generateImage, imageConfigured, IMG_MODEL } from '~/lib/studio/imagegen.server';
-import { llmConfigured, llmScenePack, LLM_COST_PER_CALL, LLM_MODEL } from '~/lib/studio/llm.server';
+import { generateImage, IMG_MODEL, imageConfigured } from '~/lib/studio/imagegen.server';
+import { LLM_COST_PER_CALL, LLM_MODEL, llmConfigured, llmScenePack } from '~/lib/studio/llm.server';
 import {
   BUDGET_LIMIT,
   COST_PER_IMAGE,
@@ -21,10 +19,10 @@ import {
   MAX_FILES,
   REAL_IMAGE_KINDS,
   RESULT_DIR,
-  visitorIdOf,
-  writeJson,
   USAGE_FILE,
   VISITOR_FILE,
+  visitorIdOf,
+  writeJson,
 } from '~/lib/studio/store.server';
 
 const ALLOWED_MIME = new Set(['image/png', 'image/jpeg', 'image/webp']);
@@ -55,38 +53,46 @@ export const Route = createFileRoute('/api/studio/generate')({
           return reply({ error: 'Could not read upload.' }, 400);
         }
         const kind = normCategory(form.get('kind'));
+        const paid = form.get('billing') === 'credits';
         const files = form.getAll('images').filter((v): v is File => v instanceof File);
-        if (!files.length)
-          return reply({ error: 'Upload at least 1 jewelry photo (max 5).' }, 400);
-        if (files.length > MAX_FILES)
-          return reply({ error: `Max ${MAX_FILES} photos per batch.` }, 400);
+        if (!files.length) return reply({ error: 'Upload at least 1 jewelry photo (max 5).' }, 400);
+        if (files.length > MAX_FILES) return reply({ error: `Max ${MAX_FILES} photos per batch.` }, 400);
 
         const bufs: Array<{ buf: Buffer; mime: string; name: string }> = [];
         for (const f of files) {
-          const mime = f.type || 'image/jpeg';
-          if (!ALLOWED_MIME.has(mime))
-            return reply({ error: 'Only PNG/JPG/WebP images allowed.' }, 400);
+          let mime = f.type || 'image/jpeg';
+          if (!ALLOWED_MIME.has(mime)) return reply({ error: 'Only PNG/JPG/WebP images allowed.' }, 400);
           const buf = Buffer.from(await f.arrayBuffer());
-          if (buf.length > MAX_FILE_BYTES)
-            return reply({ error: 'Each photo must be under 15MB.' }, 400);
+          if (buf.length > MAX_FILE_BYTES) return reply({ error: 'Each photo must be under 15MB.' }, 400);
+          if (paid) {
+            const dimensions = await sharp(buf, { limitInputPixels: 30_000_000 })
+              .metadata()
+              .catch(() => null);
+            const actualMime = dimensions?.format ? `image/${dimensions.format}` : '';
+            if (!dimensions?.width || !dimensions.height || !ALLOWED_MIME.has(actualMime)) {
+              return reply(
+                { error: 'One of the photos could not be decoded. Re-export it as JPG, PNG or WebP.' },
+                400,
+              );
+            }
+            mime = actualMime;
+          }
           bufs.push({ buf, mime, name: f.name || 'upload' });
         }
 
         // quota: 3 free batches per visitor, no login
         const visitors = getVisitors();
         const used = visitors[visitorId] || 0;
-        if (used >= FREE_PER_VISITOR)
-          return reply(
-            { error: `Free limit reached (${FREE_PER_VISITOR} batches per visitor).` },
-            429,
-          );
+        if (!paid && used >= FREE_PER_VISITOR)
+          return reply({ error: `Free limit reached (${FREE_PER_VISITOR} batches per visitor).` }, 429);
 
         // budget: estimate before running (image cost + one text-LLM call when configured)
         const usage = getUsage();
         const llmEst = llmConfigured() ? LLM_COST_PER_CALL : 0;
-        const realPerFile = imageConfigured() ? REAL_IMAGE_KINDS.length : 0;
+        const paidScenes = paidStudioScenes(kind);
+        const realPerFile = imageConfigured() ? (paid ? paidScenes.length : REAL_IMAGE_KINDS.length) : 0;
         const estCost = +(bufs.length * realPerFile * COST_PER_IMAGE + llmEst).toFixed(4);
-        if (usage.totalCost + estCost > BUDGET_LIMIT)
+        if (!paid && usage.totalCost + estCost > BUDGET_LIMIT)
           return reply(
             {
               error: `Budget cap exceeded: $${usage.totalCost.toFixed(2)} used of $${BUDGET_LIMIT}. Refusing new jobs.`,
@@ -94,13 +100,50 @@ export const Route = createFileRoute('/api/studio/generate')({
             402,
           );
 
-        const batchId = randomUUID().slice(0, 8);
+        let batchId = randomUUID().slice(0, 8);
+        if (paid) {
+          if (!imageConfigured())
+            return reply({ error: 'Image generation is temporarily unavailable.' }, 503);
+          const origin = request.headers.get('origin');
+          if (!origin || origin !== (core.env.APP_URL ?? new URL(request.url).origin)) {
+            return reply({ error: 'Use the studio to generate paid images.' }, 403);
+          }
+          const requestId = form.get('requestId');
+          if (typeof requestId !== 'string' || !/^[a-f0-9-]{36}$/i.test(requestId)) {
+            return reply({ error: 'The generation request is missing an ID.' }, 400);
+          }
+          const user = await core.getUser(request);
+          if (!user) return reply({ error: 'Sign in to use your image credits.' }, 401);
+          batchId = createHmac('sha256', core.env.BETTER_AUTH_SECRET)
+            .update(`${user.id}:${requestId}`)
+            .digest('hex')
+            .slice(0, 32);
+          try {
+            const reserved = await spendCredits(core.db, {
+              userId: user.id,
+              amount: bufs.length * paidScenes.length,
+              idemKey: `studio:spend:${batchId}`,
+              ref: batchId,
+            });
+            if (!reserved.applied) {
+              return reply(
+                { error: 'This batch already started. Check your results before generating again.' },
+                409,
+              );
+            }
+          } catch (error) {
+            if (error instanceof InsufficientCreditsError) {
+              return reply({ error: `You need ${error.required} credits and have ${error.available}.` }, 402);
+            }
+            throw error;
+          }
+        }
         const batchDir = path.join(RESULT_DIR, batchId);
         fs.mkdirSync(batchDir, { recursive: true });
 
         // text-LLM: 4 scene prompts + EN copy (best-effort; fallback keeps flow clickable)
         const pack = await llmScenePack(kind);
-        const scenes = pack.scenes;
+        const scenes = paid ? paidScenes : pack.scenes;
         const items: unknown[] = [];
         const imageStats = { generated: 0, failed: 0, errors: [] as string[], warnings: [] as string[] };
 
@@ -114,13 +157,17 @@ export const Route = createFileRoute('/api/studio/generate')({
           fs.writeFileSync(path.join(batchDir, `${base}-0-source.${ext}`), buf);
 
           const outputs: unknown[] = [
-            { kind: 'source', label: 'Uploaded flat', url: `/api/studio/file/${batchId}/${base}-0-source.${ext}` },
+            {
+              kind: 'source',
+              label: 'Uploaded flat',
+              url: `/api/studio/file/${batchId}/${base}-0-source.${ext}`,
+            },
           ];
           for (let k = 0; k < scenes.length; k++) {
             const s = scenes[k];
             if (!s) continue;
             const idx = k + 1;
-            if (REAL_IMAGE_KINDS.includes(s.kind) && imageConfigured()) {
+            if ((paid || REAL_IMAGE_KINDS.includes(s.kind)) && imageConfigured()) {
               try {
                 let outBuf: Buffer;
                 let meta: Record<string, unknown>;
@@ -129,10 +176,9 @@ export const Route = createFileRoute('/api/studio/generate')({
                   const cut = cutoutWhiteBg(await rawRGBA(buf));
                   if (!cut || cut.removedRatio < 0.02)
                     throw new Error('cutout failed: background not separable');
-                  const productPng = await sharp(
-                    Buffer.from(cut.data),
-                    { raw: { width: cut.width, height: cut.height, channels: 4 } },
-                  )
+                  const productPng = await sharp(Buffer.from(cut.data), {
+                    raw: { width: cut.width, height: cut.height, channels: 4 },
+                  })
                     .trim()
                     .png()
                     .toBuffer();
@@ -177,6 +223,7 @@ export const Route = createFileRoute('/api/studio/generate')({
                 imageStats.errors.push(`${base}/${s.kind}: ${String((e as Error).message || e)}`);
               }
             }
+            if (paid) continue;
             const fname = `${base}-${idx}-${s.kind}.svg`;
             fs.writeFileSync(
               path.join(batchDir, fname),
@@ -194,14 +241,20 @@ export const Route = createFileRoute('/api/studio/generate')({
         }
 
         // record quota + cost
-        visitors[visitorId] = used + 1;
-        writeJson(VISITOR_FILE, visitors);
-        usage.totalCost = +(usage.totalCost + estCost).toFixed(4);
-        usage.calls += 1;
-        writeJson(USAGE_FILE, usage);
+        const usedAfter = paid ? used : used + 1;
+        if (!paid) {
+          const latestVisitors = getVisitors();
+          latestVisitors[visitorId] = (latestVisitors[visitorId] ?? 0) + 1;
+          writeJson(VISITOR_FILE, latestVisitors);
+          const latestUsage = getUsage();
+          usage.totalCost = +(latestUsage.totalCost + estCost).toFixed(4);
+          usage.calls = latestUsage.calls + 1;
+          writeJson(USAGE_FILE, usage);
+        }
 
         return reply({
           batchId,
+          paid,
           demo: !imageConfigured(),
           kind,
           items,
@@ -221,7 +274,7 @@ export const Route = createFileRoute('/api/studio/generate')({
             errors: imageStats.errors,
             warnings: imageStats.warnings,
           },
-          quota: { used: used + 1, free: FREE_PER_VISITOR, left: Math.max(0, FREE_PER_VISITOR - used - 1) },
+          quota: { used: usedAfter, free: FREE_PER_VISITOR, left: Math.max(0, FREE_PER_VISITOR - usedAfter) },
           budget: { totalCost: usage.totalCost, limit: BUDGET_LIMIT, estCostCharged: estCost },
           zipUrl: `/api/studio/download/${batchId}`,
         });

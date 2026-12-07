@@ -117,6 +117,9 @@ export async function handleWebhook(deps: BillingDeps, request: Request): Promis
 
   try {
     const outcome = await reconcileTarget(reconcileCtx(deps), trigger.target);
+    if (deps.provider.name === 'waffo' && outcome === 'ignored') {
+      return errorResponse(503, 'payment_state_pending');
+    }
     await deps.db
       .insert(webhookEvents)
       .values({

@@ -101,25 +101,30 @@ export function Plans({
           <article key={product.id} className="plan">
             <Heading>{product.name}</Heading>
             <p className="price">{formatPrice(product)}</p>
-            <p>{describe(product)}</p>
+            <p>{product.id === 'studio-100' ? '100 image credits · one-time payment' : describe(product)}</p>
             <button
               type="button"
               className="primary"
-              disabled={pending !== null}
+              disabled={pending !== null || !config.checkoutAvailable}
               onClick={() => buy(product.id)}
             >
-              {pending === product.id
-                ? m.common_plan_redirecting()
-                : product.kind === 'subscription'
-                  ? m.common_plan_subscribe()
-                  : m.common_plan_buy()}
+              {!config.checkoutAvailable
+                ? 'Checkout coming soon'
+                : pending === product.id
+                  ? m.common_plan_redirecting()
+                  : product.kind === 'subscription'
+                    ? m.common_plan_subscribe()
+                    : m.common_plan_buy()}
             </button>
           </article>
         ))}
       </div>
+      {config.checkoutTest && config.checkoutAvailable && (
+        <p className="muted">Waffo test checkout · no real charge</p>
+      )}
       {error && <p className="error">{error}</p>}
       <p className="muted">
-        {m.common_pay_fine()} {/* Opens in a new tab so the dialog and generator input are kept. */}
+        {config.checkoutAvailable ? 'One-time payment. ' : 'Payments are currently unavailable. '}
         <Link to="/refunds" target="_blank" rel="noopener">
           {m.common_pay_refund_policy()}
         </Link>

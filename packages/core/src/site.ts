@@ -65,7 +65,8 @@ export interface SiteConfig {
         /** Enable Stripe Tax automatic tax calculation; configure it in the Stripe dashboard first. */
         automaticTax: boolean;
       }
-    | { provider: 'paypal' };
+    | { provider: 'paypal' }
+    | { provider: 'waffo' };
   analytics?: {
     ga4?: string;
     clarity?: string;

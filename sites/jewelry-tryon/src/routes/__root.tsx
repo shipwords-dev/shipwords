@@ -102,7 +102,7 @@ function Layout() {
                 (user.name || user.email).slice(0, 1).toUpperCase()
               )}
             </AccountLink>
-          ) : (
+          ) : config.signInAvailable ? (
             <a
               href="/login"
               onClick={(e) => {
@@ -112,7 +112,7 @@ function Layout() {
             >
               {m.common_nav_sign_in()}
             </a>
-          )}
+          ) : null}
         </nav>
       </header>
       <main>

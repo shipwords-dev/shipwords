@@ -14,6 +14,7 @@
     "test:pg": "vitest run --config vitest.pg.config.ts"
   },
   "dependencies": {
+    "@waffo/pancake-ts": "0.28.0",
     "better-auth": "1.7.14",
     "drizzle-orm": "0.45.4",
     "pg": "8.23.1",
