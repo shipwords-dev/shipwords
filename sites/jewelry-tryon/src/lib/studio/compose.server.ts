@@ -171,6 +171,37 @@ export async function compositeOnto(
   };
 }
 
+export async function compositeSetOnto(
+  handBuf: Buffer,
+  products: Array<{ png: Buffer; category: StudioCategory }>,
+  size = 1024,
+) {
+  // Multi-piece full set: paste every product's original pixels onto one
+  // body/background, spread horizontally so rings/bracelets read as one look.
+  const base = await sharp(handBuf).resize(size, size, { fit: 'cover' }).png().toBuffer();
+  const n = products.length;
+  const layers: Array<{ input: Buffer; left: number; top: number }> = [];
+  for (let i = 0; i < n; i++) {
+    const p = products[i];
+    if (!p) continue;
+    const pl = PLACEMENTS[p.category];
+    // Slightly smaller per piece so 2-5 items share one frame.
+    const shrink = n <= 2 ? 0.9 : n === 3 ? 0.78 : 0.66;
+    const targetW = Math.max(40, Math.round(size * pl.scale * shrink));
+    const layer = await sharp(p.png)
+      .rotate(pl.angle, { background: { r: 0, g: 0, b: 0, alpha: 0 } })
+      .resize({ width: targetW, fit: 'inside', withoutEnlargement: false })
+      .png()
+      .toBuffer({ resolveWithObject: true });
+    const spread = n === 1 ? 0 : (i - (n - 1) / 2) * 0.24;
+    const left = Math.round(size * (pl.x + spread) - layer.info.width / 2);
+    const top = Math.round(size * pl.y - layer.info.height / 2);
+    layers.push({ input: layer.data, left, top });
+  }
+  const final = await sharp(base).composite(layers).png().toBuffer();
+  return { buffer: final, count: n };
+}
+
 function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
@@ -302,6 +333,37 @@ export function demoSvg(opts: {
       `<image href="${imgDataUrl}" x="162" y="150" width="700" height="620" preserveAspectRatio="xMidYMid meet"/>`;
   }
   return head + body + foot;
+}
+
+// Demo full-set collage: every upload embedded in one SVG so the combo
+// path works with $0 cost and no API key. Server only.
+export function demoSetSvg(opts: { imgs: string[]; count: number }): string {
+  const { imgs, count } = opts;
+  const SVGNS = 'http://www.w3' + '.org/2000/svg';
+  const cols = count <= 2 ? count : count <= 4 ? 2 : 3;
+  const rows = Math.ceil(count / cols);
+  const cw = Math.floor(880 / cols);
+  const ch = Math.floor(640 / rows);
+  let cells = '';
+  for (let i = 0; i < count; i++) {
+    const url = imgs[i] || '';
+    const cx = 72 + (i % cols) * cw;
+    const cy = 120 + Math.floor(i / cols) * ch;
+    cells +=
+      `<rect x="${cx}" y="${cy}" width="${cw - 24}" height="${ch - 24}" rx="18" fill="#ffffff" stroke="#e8e0d4" stroke-width="2"/>` +
+      `<image href="${url}" x="${cx + 12}" y="${cy + 12}" width="${cw - 48}" height="${ch - 72}" preserveAspectRatio="xMidYMid meet"/>` +
+      `<text x="${cx + (cw - 24) / 2}" y="${cy + ch - 36}" text-anchor="middle" font-family="Arial,sans-serif" font-size="22" fill="#6b6259">piece ${i + 1}</text>`;
+  }
+  return (
+    `<svg xmlns="${SVGNS}" width="1024" height="1024" viewBox="0 0 1024 1024">` +
+    `<rect width="1024" height="1024" fill="#e9dccd"/>` +
+    `<rect x="40" y="40" width="944" height="944" rx="28" fill="#ffffff"/>` +
+    `<text x="512" y="90" text-anchor="middle" font-family="Georgia,serif" font-size="44" fill="#1c1a17">Full set · ${count} pieces</text>` +
+    cells +
+    `<text x="512" y="858" text-anchor="middle" font-family="Arial,sans-serif" font-size="30" fill="#6b6259">one hand / one neck look</text>` +
+    `<text x="512" y="900" text-anchor="middle" font-family="Arial,sans-serif" font-size="22" fill="#a09a90">DEMO preview — no API key · jewelry studio</text>` +
+    `</svg>`
+  );
 }
 
 const CATEGORIES_CONTEXT: Record<StudioCategory, string> = {

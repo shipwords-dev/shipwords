@@ -2,6 +2,7 @@ import { pageHead } from '@shipwords/core/seo';
 import { createFileRoute, getRouteApi } from '@tanstack/react-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { authClient } from '~/lib/auth';
+import { TEMPLATES } from '~/lib/studio/templates';
 import { m } from '~/paraglide/messages.js';
 import { Plans } from '~/site/pricing';
 import site from '../../site.config';
@@ -66,6 +67,8 @@ interface StudioResult {
   batchId: string;
   demo: boolean;
   kind: string;
+  template?: string | null;
+  combo?: { requested: boolean; rendered: boolean; error?: string };
   items: StudioItem[];
   writing?: { llm: boolean; model: string | null; copy?: string };
   images?: { configured: boolean; generated: number; failed: number };
@@ -113,6 +116,9 @@ function StudioPage() {
   const [useCredits, setUseCredits] = useState(false);
   const previousRequest = useRef<{ files: File[]; kind: string; id: string } | null>(null);
   const [kind, setKind] = useState('ring');
+  const [template, setTemplate] = useState<string | null>(null);
+  const [tplFilter, setTplFilter] = useState('all');
+  const [combo, setCombo] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
   const [previews, setPreviews] = useState<string[]>([]);
   const [status, setStatus] = useState<Status | null>(null);
@@ -149,6 +155,27 @@ function StudioPage() {
     setFiles(Array.from(list).slice(0, 5));
   }
 
+  async function recreate(tplId: string, tplKind: string) {
+    setKind(tplKind);
+    setTemplate(tplId);
+    setError(null);
+    document.getElementById('tool')?.scrollIntoView({ behavior: 'smooth' });
+    if (files.length) {
+      await run(files, { template: tplId, combo });
+    } else {
+      // No upload yet: load the sample so Recreate works in one click, no prompt needed.
+      try {
+        const response = await fetch('/ring-flat.webp');
+        if (!response.ok) throw new Error();
+        const sample = [new File([await response.blob()], 'emerald-ring.webp', { type: 'image/webp' })];
+        setFiles(sample);
+        await run(sample, { template: tplId, combo });
+      } catch {
+        setError('Pick a photo first, then press Recreate.');
+      }
+    }
+  }
+
   async function loadSample() {
     try {
       const response = await fetch('/ring-flat.webp');
@@ -162,8 +189,10 @@ function StudioPage() {
     }
   }
 
-  async function run(list: File[]) {
+  async function run(list: File[], opts?: { template?: string | null; combo?: boolean }) {
     setError(null);
+    const tpl = opts?.template !== undefined ? opts.template : template;
+    const wantCombo = opts?.combo !== undefined ? opts.combo : combo;
     if (!list.length) {
       setError('Pick at least 1 photo first.');
       return;
@@ -177,6 +206,8 @@ function StudioPage() {
       const fd = new FormData();
       for (const photo of list) fd.append('images', photo);
       fd.append('kind', kind);
+      if (tpl) fd.append('template', tpl);
+      if (wantCombo && list.length >= 2) fd.append('combo', '1');
       if (useCredits) {
         if (previousRequest.current?.files !== list || previousRequest.current.kind !== kind) {
           previousRequest.current = { files: list, kind, id: crypto.randomUUID() };
@@ -390,12 +421,58 @@ function StudioPage() {
                     type="button"
                     aria-pressed={kind === value}
                     className={kind === value ? 'chip on' : 'chip'}
-                    onClick={() => setKind(value)}
+                    onClick={() => {
+                      setKind(value);
+                      setTemplate(null);
+                    }}
                   >
                     {label}
                   </button>
                 ))}
               </div>
+              <p className="jt-label" id="template-label">
+                3 · Template look <span className="muted">(optional — Recreate applies it, no prompt needed)</span>
+              </p>
+              <div className="tool-chips" role="group" aria-labelledby="template-label">
+                <button
+                  type="button"
+                  aria-pressed={!template}
+                  className={!template ? 'chip on' : 'chip'}
+                  onClick={() => setTemplate(null)}
+                >
+                  Standard 4-shot
+                </button>
+                {TEMPLATES.filter((t) => t.category === kind)
+                  .slice(0, 8)
+                  .map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      aria-pressed={template === t.id}
+                      className={template === t.id ? 'chip on' : 'chip'}
+                      onClick={() => setTemplate(t.id)}
+                      title={t.blurb}
+                    >
+                      {t.name}
+                    </button>
+                  ))}
+              </div>
+              {template && (
+                <p className="note">
+                  Look: <strong>{TEMPLATES.find((t) => t.id === template)?.name}</strong>{' '}
+                  <button type="button" className="link-button" onClick={() => setTemplate(null)}>
+                    clear
+                  </button>
+                </p>
+              )}
+              <label className="studio-credit-option" style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
+                <input
+                  type="checkbox"
+                  checked={combo}
+                  onChange={(event) => setCombo(event.target.checked)}
+                />
+                Pair as a full set — wear all uploads together (needs 2+ photos, same batch)
+              </label>
               {config.checkoutAvailable && session.data && (
                 <label className="studio-credit-option">
                   <input
@@ -440,12 +517,21 @@ function StudioPage() {
             <div className="jt-results" id="results" aria-live="polite">
               <div className="studio-section-heading">
                 <h3>
-                  Batch {result.batchId} · {result.kind} · {result.demo ? 'DEMO composites' : 'LIVE images'}
+                  Batch {result.batchId} · {result.kind}
+                  {result.template ? ` · ${TEMPLATES.find((t) => t.id === result.template)?.name ?? result.template}` : ''} ·{' '}
+                  {result.demo ? 'DEMO composites' : 'LIVE images'}
                 </h3>
                 <a className="button" href={result.zipUrl}>
                   Download ZIP
                 </a>
               </div>
+              {result.combo?.requested && (
+                <p className="muted">
+                  {result.combo.rendered
+                    ? 'Full-set look included below (all pieces worn together).'
+                    : `Full-set look skipped: ${result.combo.error ?? 'needs 2+ separable photos'}.`}
+                </p>
+              )}
               {Boolean(result.images?.failed) && (
                 <p className="muted">
                   Some images could not be generated.{' '}
@@ -454,9 +540,9 @@ function StudioPage() {
               )}
               {result.writing?.copy && <p className="muted">{result.writing.copy}</p>}
               {result.items.map((item) => (
-                <div className="jt-result-group" key={item.source}>
+                <div className="jt-result-group" key={`${item.source}-${item.fileName}`}>
                   <h4>
-                    Source {item.source} · {item.fileName}
+                    {item.source === 0 ? 'Full set' : `Source ${item.source}`} · {item.fileName}
                   </h4>
                   <div className="shots">
                     {item.outputs.map((output) => (
@@ -474,6 +560,45 @@ function StudioPage() {
             </div>
           )}
         </div>
+      </section>
+
+      <section className="jt-block" id="templates" aria-labelledby="templates-heading">
+        <p className="jt-kicker">Template library</p>
+        <h2 id="templates-heading">20 ready looks. Press Recreate — no prompt needed.</h2>
+        <p className="jt-secs">
+          Pick a look, press <strong>Recreate</strong>. Your uploaded photo (or the sample) runs with that style
+          automatically — same batch, same free quota. Ring on hand, necklace on neck, earrings on ear.
+        </p>
+        <div className="tool-chips" role="group" aria-label="Filter templates">
+          {['all', 'ring', 'necklace', 'earrings'].map((f) => (
+            <button
+              key={f}
+              type="button"
+              aria-pressed={tplFilter === f}
+              className={tplFilter === f ? 'chip on' : 'chip'}
+              onClick={() => setTplFilter(f)}
+            >
+              {f === 'all' ? 'All 20' : f[0]?.toUpperCase() + f.slice(1)}
+            </button>
+          ))}
+        </div>
+        <div className="jt-tpl-grid">
+          {TEMPLATES.filter((t) => tplFilter === 'all' || t.category === tplFilter).map((t) => (
+            <div className="jt-tpl" key={t.id}>
+              <img src={t.preview} alt={`${t.name} preview`} loading="lazy" />
+              <div className="jt-tpl-txt">
+                <strong>{t.name}</strong>
+                <p>
+                  {t.category} · {t.blurb}
+                </p>
+                <button type="button" className="jt-btn small" disabled={running} onClick={() => void recreate(t.id, t.category)}>
+                  Recreate
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+        <p className="note">First 10 are live placeholders you can run today; the full 20 ship in this build.</p>
       </section>
 
       <section className="jt-block" id="free" aria-labelledby="free-heading">
@@ -567,6 +692,28 @@ function StudioPage() {
             compare, detail macro). Upload the white-bg as your Etsy cover, then the other three in order.
           </p>
         </details>
+      </section>
+
+      <section className="jt-block" id="limitations" aria-labelledby="limitations-heading">
+        <p className="jt-kicker">Limitations</p>
+        <h2 id="limitations-heading">Honest limits — read before you list.</h2>
+        <div className="jt-steps">
+          <div className="jt-step">
+            <div className="jt-n">1</div>
+            <strong>Not a measuring tool</strong>
+            <p>Ruler and coin are relative references only. List your caliper-measured mm in the title.</p>
+          </div>
+          <div className="jt-step">
+            <div className="jt-n">2</div>
+            <strong>Thin chains can blur</strong>
+            <p>Fine chains under ~1mm may soften or break up in the lifestyle shot. Check the zoom before publishing.</p>
+          </div>
+          <div className="jt-step">
+            <div className="jt-n">3</div>
+            <strong>Verify against the flat photo</strong>
+            <p>Always compare each output with your original flat lay — stone count, shape and finish must match.</p>
+          </div>
+        </div>
       </section>
 
       <section className="studio-pricing" id="pricing" aria-labelledby="pricing-heading">

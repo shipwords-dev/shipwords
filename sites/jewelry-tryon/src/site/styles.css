@@ -430,3 +430,12 @@ button:disabled {
 @media (min-width: 45rem) { .studio-pricing { grid-template-columns: 1fr 0.85fr; gap: 1.5rem; } }
 .studio-pricing > div:first-child p { color: var(--color-muted); max-width: 39ch; margin: 0.65rem 0 0.2rem; }
 .studio-pricing .plans { grid-template-columns: 1fr; margin: 0; }
+
+/* Template library (20 ready looks) + honest limitations. */
+.jt-btn.small { padding: 0.5rem 0.9rem; font-size: 0.875rem; border-radius: 0.625rem; }
+.jt-tpl-grid { display: grid; gap: 0.75rem; grid-template-columns: 1fr; margin-top: 0.875rem; }
+@media (min-width: 45rem) { .jt-tpl-grid { grid-template-columns: 1fr 1fr; } }
+.jt-tpl { display: grid; grid-template-columns: 96px 1fr; gap: 0.75rem; align-items: center; background: var(--color-surface); border: 1px solid var(--color-line); border-radius: 0.875rem; padding: 0.625rem; }
+.jt-tpl img { width: 96px; height: 96px; object-fit: cover; border-radius: 0.625rem; background: #fff; border: 1px solid var(--color-line); display: block; }
+.jt-tpl-txt strong { font-size: 0.95rem; }
+.jt-tpl-txt p { margin: 0.2rem 0 0.5rem; font-size: 0.8rem; color: var(--color-muted); }

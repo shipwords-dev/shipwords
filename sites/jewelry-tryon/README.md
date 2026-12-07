@@ -24,7 +24,11 @@ are set; failures fall back per-shot and are reported, never silent.
 - The guest trial remains three batches per visitor. The paid pack includes 100 credits with four static images per uploaded product: white background, on-model, invisible mannequin and detail.
 - The Waffo webhook path is `/api/webhooks/waffo`. Set only credentials belonging to the verified TryOnStudio store and to the configured `WAFFO_MODE`.
 - Studio API: `src/routes/api/studio/{status,generate,download.$batchId,file.$batchId.$filename,__test_set_usage}`
-  backed by `src/lib/studio/*.server.ts` (ported 1:1 from `/Users/Zhuanz/jewelry-tryon`).
+  backed by `src/lib/studio/*.server.ts` (ported from `/Users/Zhuanz/jewelry-tryon`).
+- Templates: 20 ready looks in `src/lib/studio/templates.ts` (client copy) +
+  `templates.server.ts` (style suffixes); `?template=<id>` on generate, Recreate
+  needs no prompt. Multi-piece: `combo=1` with 2+ photos adds one full-set look
+  (same batch/quota, +1 body cost when live, $0 collage in DEMO).
 - Quota/budget stores: JSON under `STUDIO_DATA_DIR` (single instance; use DB for multi-instance).
 
 ## Log

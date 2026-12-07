@@ -6,9 +6,10 @@ import { createFileRoute } from '@tanstack/react-router';
 import sharp from 'sharp';
 import { core } from '~/core.server';
 import { bodyPrompt, imagePrompt, normCategory, paidStudioScenes } from '~/lib/studio/categories.server';
-import { compositeOnto, cutoutWhiteBg, demoSvg, rawRGBA } from '~/lib/studio/compose.server';
+import { compositeOnto, compositeSetOnto, cutoutWhiteBg, demoSetSvg, demoSvg, rawRGBA } from '~/lib/studio/compose.server';
 import { generateImage, IMG_MODEL, imageConfigured } from '~/lib/studio/imagegen.server';
 import { LLM_COST_PER_CALL, LLM_MODEL, llmConfigured, llmScenePack } from '~/lib/studio/llm.server';
+import { normTemplate, templateStyle } from '~/lib/studio/templates.server';
 import {
   BUDGET_LIMIT,
   COST_PER_IMAGE,
@@ -53,8 +54,10 @@ export const Route = createFileRoute('/api/studio/generate')({
           return reply({ error: 'Could not read upload.' }, 400);
         }
         const kind = normCategory(form.get('kind'));
+        const template = normTemplate(form.get('template'));
         const paid = form.get('billing') === 'credits';
         const files = form.getAll('images').filter((v): v is File => v instanceof File);
+        const combo = form.get('combo') === '1' && files.length >= 2;
         if (!files.length) return reply({ error: 'Upload at least 1 jewelry photo (max 5).' }, 400);
         if (files.length > MAX_FILES) return reply({ error: `Max ${MAX_FILES} photos per batch.` }, 400);
 
@@ -91,7 +94,10 @@ export const Route = createFileRoute('/api/studio/generate')({
         const llmEst = llmConfigured() ? LLM_COST_PER_CALL : 0;
         const paidScenes = paidStudioScenes(kind);
         const realPerFile = imageConfigured() ? (paid ? paidScenes.length : REAL_IMAGE_KINDS.length) : 0;
-        const estCost = +(bufs.length * realPerFile * COST_PER_IMAGE + llmEst).toFixed(4);
+        // Quota unchanged: one batch = one free credit even with template/combo.
+        // Combo adds at most one extra body generation on top of the per-photo cost.
+        const comboEst = combo && imageConfigured() ? COST_PER_IMAGE : 0;
+        const estCost = +(bufs.length * realPerFile * COST_PER_IMAGE + comboEst + llmEst).toFixed(4);
         if (!paid && usage.totalCost + estCost > BUDGET_LIMIT)
           return reply(
             {
@@ -173,6 +179,8 @@ export const Route = createFileRoute('/api/studio/generate')({
                 let meta: Record<string, unknown>;
                 if (s.kind === 'use') {
                   // Product-preserving composite: cut out the upload, generate body+background ONLY, paste original pixels back.
+                  // Template adds a style suffix only (no extra cost, same quota).
+                  const style = templateStyle(template);
                   const cut = cutoutWhiteBg(await rawRGBA(buf));
                   if (!cut || cut.removedRatio < 0.02)
                     throw new Error('cutout failed: background not separable');
@@ -183,7 +191,7 @@ export const Route = createFileRoute('/api/studio/generate')({
                     .png()
                     .toBuffer();
                   const body = await generateImage({
-                    prompt: bodyPrompt(kind),
+                    prompt: `${bodyPrompt(kind)} Style: ${style.body}.`,
                     reference: { buf, mime },
                   });
                   const comp = await compositeOnto(body.buf, productPng, kind, 1024);
@@ -199,8 +207,9 @@ export const Route = createFileRoute('/api/studio/generate')({
                     check: comp.check,
                   };
                 } else {
+                  const style = template ? ` Style: ${templateStyle(template).scene}.` : '';
                   const out = await generateImage({
-                    prompt: imagePrompt(s, kind),
+                    prompt: `${imagePrompt(s, kind)}${style}`,
                     reference: { buf, mime },
                   });
                   outBuf = out.buf;
@@ -240,6 +249,91 @@ export const Route = createFileRoute('/api/studio/generate')({
           items.push({ source: i + 1, fileName: name, outputs });
         }
 
+        // Multi-piece full set: one extra look with every upload worn together
+        // (one hand / one neck). Same batch, same quota; at most one extra
+        // body generation. DEMO ($0) renders a collage SVG instead.
+        let comboInfo: { requested: boolean; rendered: boolean; error?: string } = {
+          requested: combo,
+          rendered: false,
+        };
+        if (combo) {
+          try {
+            const style = templateStyle(template);
+            if (imageConfigured()) {
+              const layers: Array<{ png: Buffer; category: typeof kind }> = [];
+              for (const entry of bufs) {
+                const cut = cutoutWhiteBg(await rawRGBA(entry.buf));
+                const png = cut
+                  ? await sharp(Buffer.from(cut.data), {
+                      raw: { width: cut.width, height: cut.height, channels: 4 },
+                    })
+                      .trim()
+                      .png()
+                      .toBuffer()
+                  : await sharp(entry.buf).trim().png().toBuffer();
+                layers.push({ png, category: kind });
+              }
+              const ref0 = bufs[0];
+              if (!ref0) throw new Error('no reference for combo body');
+              const body = await generateImage({
+                prompt: `${bodyPrompt(kind)} Style: ${style.body}. Framed wide enough for ${bufs.length} pieces worn together.`,
+                reference: { buf: ref0.buf, mime: ref0.mime },
+              });
+              const set = await compositeSetOnto(
+                body.buf,
+                layers,
+                1024,
+              );
+              const fname = 'set-1-combo.png';
+              fs.writeFileSync(path.join(batchDir, fname), set.buffer);
+              items.push({
+                source: 0,
+                fileName: `Full set · ${bufs.length} pieces`,
+                outputs: [
+                  {
+                    kind: 'combo',
+                    label: 'Full set · worn together',
+                    url: `/api/studio/file/${batchId}/${fname}`,
+                    generated: true,
+                    composite: true,
+                    model: body.model,
+                    error: null,
+                  },
+                ],
+              });
+              imageStats.generated++;
+              comboInfo = { requested: true, rendered: true };
+            } else {
+              if (paid) throw new Error('combo needs the image API in paid mode');
+              const imgs = bufs.map(
+                (entry) => `data:${entry.mime};base64,${entry.buf.toString('base64')}`,
+              );
+              const fname = 'set-1-combo.svg';
+              fs.writeFileSync(
+                path.join(batchDir, fname),
+                demoSetSvg({ imgs, count: bufs.length }),
+              );
+              items.push({
+                source: 0,
+                fileName: `Full set · ${bufs.length} pieces`,
+                outputs: [
+                  {
+                    kind: 'combo',
+                    label: 'Full set · worn together',
+                    url: `/api/studio/file/${batchId}/${fname}`,
+                    generated: false,
+                    error: null,
+                  },
+                ],
+              });
+              comboInfo = { requested: true, rendered: true };
+            }
+          } catch (e) {
+            comboInfo = { requested: true, rendered: false, error: String((e as Error).message || e) };
+            imageStats.errors.push(`set/combo: ${String((e as Error).message || e)}`);
+          }
+        }
+
         // record quota + cost
         const usedAfter = paid ? used : used + 1;
         if (!paid) {
@@ -257,6 +351,8 @@ export const Route = createFileRoute('/api/studio/generate')({
           paid,
           demo: !imageConfigured(),
           kind,
+          template,
+          combo: comboInfo,
           items,
           writing: {
             llm: pack.llm,
