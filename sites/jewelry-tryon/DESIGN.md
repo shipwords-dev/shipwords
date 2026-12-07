@@ -20,10 +20,19 @@ before→after proof, 3 steps, free allowance, fidelity-first FAQ.
      below (original pixels composited, pixel self-check, ruler is relative).
   4. What you get: 4 cards, one job each (white-bg / on-hand / size / macro).
   5. How it works: 3 numbered steps, ~30 seconds.
-  6. Tool (`#tool`): upload (max 5) → category chips → template look chips (optional) →
-     full-set checkbox (2+ photos) → Generate 4 shots, sample (no upload), ZIP of
-     last batch, retry last batch, error box, live quota/budget note. Results
-     render below with per-shot labels, template name and full-set status.
+  6. Tool (`#tool`, luxury workbench): ivory card `#fdfbf7` on warm paper, charcoal
+     serif title with italic champagne accent, eyebrow "Atelier · Generate".
+     Elegant 3-step bar (Upload → Atelier → Four shots) + thin gold progress hairline
+     while running — no bare spinner. Upload = large dashed champagne drag-drop card
+     (click/drag, previews inside, Clear). Category = lookbook horizontal snap rail
+     (one editorial preview per piece, Selected state gold-ringed). Template = hairline
+     pill rail (optional). Generate = thin-outline pill button with champagne rules
+     (uppercase, wide tracking; hover fills charcoal). Aux: sample + retry ghosts.
+     Results = per-photo horizontal filmstrip (snap swipe, numbered frames) + prominent
+     charcoal ZIP pill (full-width repeat at bottom). Same flow/APIs/quota IDs —
+     `/api/studio/status`, `/api/studio/generate`, `images/kind/template/combo/billing/requestId`,
+     `studio_visitor` cookie, `studio-100` product id untouched. Mobile-first: single
+     column, rails/film swipe with touch, ≥44px targets.
   6b. Templates (`#templates`): 20 ready looks (ring on hand / necklace on neck /
       earrings on ear + complements). Filter All/Ring/Necklace/Earrings, each card
       shows a preview and a Recreate button that applies the look with no prompt

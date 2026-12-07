@@ -48,6 +48,21 @@ const CATS: Array<[string, string]> = [
   ['other', 'Other'],
 ];
 
+// Luxury lookbook: one editorial preview per category (existing public assets only).
+const CAT_PREVIEW: Record<string, string> = {
+  ring: '/ring-worn.webp',
+  necklace: '/demo/after-use.png',
+  earrings: '/demo/after-detail.svg',
+  bracelet: '/ring-white.webp',
+  watch: '/demo/after-white.svg',
+  sunglasses: '/demo/after-scale.svg',
+  bag: '/demo/before.jpg',
+  shoes: '/demo/after-white.svg',
+  hat: '/demo/after-use.png',
+  apparel: '/ring-flat.webp',
+  other: '/demo/after-detail.svg',
+};
+
 interface StudioOutput {
   kind: string;
   label: string;
@@ -126,6 +141,7 @@ function StudioPage() {
   const lastFiles = useRef<File[]>([]);
   const [lastZip, setLastZip] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
@@ -374,12 +390,48 @@ function StudioPage() {
         </div>
       </section>
 
-      <section className="jt-block" aria-labelledby="workbench-title">
-        <div className="jt-tool" id="tool">
-          <h2 id="workbench-title" className="jt-tool-title">
-            Create your studio set
+      <section className="jt-block lux-stage" aria-labelledby="workbench-title">
+        <div className="lux-workbench" id="tool">
+          <p className="lux-eyebrow">Atelier · Generate</p>
+          <h2 id="workbench-title" className="lux-title">
+            Compose your <em>four-shot</em> suite
           </h2>
-          <p className="jt-secs">{left}</p>
+          <p className="lux-sub">
+            {left} — ivory workbench, same flow, same quota. Upload once, choose a look, take four Etsy-ready
+            frames home.
+          </p>
+
+          {/* Elegant step bar: Upload → Atelier → Four shots (no bare spinner) */}
+          <ol
+            className="lux-steps"
+            aria-label={running ? 'Rendering your studio set' : result ? 'Studio set ready' : 'How this run flows'}
+            aria-busy={running}
+          >
+            {[
+              { n: '01', t: files.length ? `${files.length} photo${files.length > 1 ? 's' : ''} ready` : 'Upload', d: 'Flat lay, up to 5' },
+              { n: '02', t: running ? 'Atelier rendering' : 'Atelier', d: running ? 'Compositing originals' : 'Original pixels kept' },
+              { n: '03', t: result ? 'Four shots ready' : 'Four shots', d: 'White · worn · scale · macro' },
+            ].map((s, i) => {
+              const active = running ? i <= 1 : result ? true : i === 0 && files.length > 0;
+              const current = running ? i === 1 : !running && !result && i === 0;
+              return (
+                <li key={s.n} className={`lux-step${active ? ' on' : ''}${current ? ' now' : ''}`}>
+                  <span className="lux-step-n">{s.n}</span>
+                  <span className="lux-step-t">
+                    <strong>{s.t}</strong>
+                    <span>{s.d}</span>
+                  </span>
+                  {i < 2 && <span className="lux-step-line" aria-hidden="true" />}
+                </li>
+              );
+            })}
+          </ol>
+          {running && (
+            <div className="lux-progress" role="status" aria-label="Rendering in progress">
+              <span />
+            </div>
+          )}
+
           <form
             aria-busy={running}
             onSubmit={(event) => {
@@ -387,57 +439,115 @@ function StudioPage() {
               void run(files);
             }}
           >
-            <fieldset disabled={running} className="jt-controls">
-              <label className="jt-label" htmlFor="studio-files">
-                1 · Upload product flat photo (max 5)
-              </label>
-              <input
-                id="studio-files"
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                multiple
-                onChange={(event) => pick(event.target.files)}
-              />
-              {previews.length > 0 && (
-                <div className="references" aria-label="Upload previews">
-                  {previews.map((src, index) => (
-                    <img
-                      key={src}
-                      src={src}
-                      alt={files[index]?.name ?? 'Upload preview'}
-                      width="72"
-                      height="72"
-                    />
-                  ))}
+            <fieldset disabled={running} className="lux-controls">
+              {/* 1 · Large drag-drop upload card */}
+              <p className="lux-label" id="upload-label">
+                <span>01 — Upload</span> product flat photo · max 5
+              </p>
+              <div
+                className={`lux-drop${dragOver ? ' over' : ''}${files.length ? ' filled' : ''}`}
+                role="button"
+                tabIndex={0}
+                aria-labelledby="upload-label"
+                aria-disabled={running}
+                onClick={() => document.getElementById('studio-files')?.click()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    document.getElementById('studio-files')?.click();
+                  }
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragOver(true);
+                }}
+                onDragLeave={() => setDragOver(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragOver(false);
+                  const dt = e.dataTransfer;
+                  if (dt?.files?.length) {
+                    setError(dt.files.length > 5 ? 'Only the first five photos were selected.' : null);
+                    setFiles(Array.from(dt.files).slice(0, 5));
+                  }
+                }}
+              >
+                <input
+                  id="studio-files"
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  multiple
+                  hidden
+                  onChange={(event) => pick(event.target.files)}
+                />
+                {previews.length ? (
+                  <div className="lux-previews" aria-label="Upload previews">
+                    {previews.map((src, index) => (
+                      <figure key={src} className="lux-thumb">
+                        <img src={src} alt={files[index]?.name ?? 'Upload preview'} />
+                        <figcaption>{files[index]?.name?.slice(0, 18) ?? `Photo ${index + 1}`}</figcaption>
+                      </figure>
+                    ))}
+                    <div className="lux-thumb lux-more">
+                      <span>+</span>
+                      <p>Drop to replace · click to browse</p>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <span className="lux-drop-mark" aria-hidden="true">
+                      ◇
+                    </span>
+                    <strong>Drop your flat lay here</strong>
+                    <p>PNG · JPG · WebP, up to 15MB each — or click to browse. Phone snaps welcome.</p>
+                    <span className="lux-drop-cta">Choose photos</span>
+                  </>
+                )}
+              </div>
+              {files.length > 0 && (
+                <div className="lux-upload-row">
+                  <span>
+                    {files.length} selected · {files.map((f) => f.name).join(', ').slice(0, 60)}
+                    {files.length > 1 || (files[0]?.name?.length ?? 0) > 60 ? '…' : ''}
+                  </span>
+                  <button type="button" className="lux-link" onClick={() => setFiles([])}>
+                    Clear
+                  </button>
                 </div>
               )}
-              <p className="jt-label" id="category-label">
-                2 · Category
+
+              {/* 2 · Lookbook horizontal category rail */}
+              <p className="lux-label" id="category-label">
+                <span>02 — Choose</span> your piece · lookbook swipe
               </p>
-              <div className="tool-chips" role="group" aria-labelledby="category-label">
+              <div className="lux-rail" role="group" aria-labelledby="category-label">
                 {CATS.map(([value, label]) => (
                   <button
                     key={value}
                     type="button"
                     aria-pressed={kind === value}
-                    className={kind === value ? 'chip on' : 'chip'}
+                    className={`lux-look${kind === value ? ' on' : ''}`}
                     onClick={() => {
                       setKind(value);
                       setTemplate(null);
                     }}
                   >
-                    {label}
+                    <img src={CAT_PREVIEW[value] ?? '/ring-flat.webp'} alt="" loading="lazy" aria-hidden="true" />
+                    <strong>{label}</strong>
+                    <span>{value === kind ? 'Selected' : TEMPLATES.find((t) => t.category === value)?.name ?? 'Atelier'}</span>
                   </button>
                 ))}
               </div>
-              <p className="jt-label" id="template-label">
-                3 · Template look <span className="muted">(optional — Recreate applies it, no prompt needed)</span>
+
+              {/* 3 · Template look rail */}
+              <p className="lux-label" id="template-label">
+                <span>03 — Style</span> template look · <span className="muted">optional, one tap applies</span>
               </p>
-              <div className="tool-chips" role="group" aria-labelledby="template-label">
+              <div className="lux-chips" role="group" aria-labelledby="template-label">
                 <button
                   type="button"
                   aria-pressed={!template}
-                  className={!template ? 'chip on' : 'chip'}
+                  className={!template ? 'lux-chip on' : 'lux-chip'}
                   onClick={() => setTemplate(null)}
                 >
                   Standard 4-shot
@@ -449,7 +559,7 @@ function StudioPage() {
                       key={t.id}
                       type="button"
                       aria-pressed={template === t.id}
-                      className={template === t.id ? 'chip on' : 'chip'}
+                      className={template === t.id ? 'lux-chip on' : 'lux-chip'}
                       onClick={() => setTemplate(t.id)}
                       title={t.blurb}
                     >
@@ -458,54 +568,62 @@ function StudioPage() {
                   ))}
               </div>
               {template && (
-                <p className="note">
+                <p className="lux-note">
                   Look: <strong>{TEMPLATES.find((t) => t.id === template)?.name}</strong>{' '}
-                  <button type="button" className="link-button" onClick={() => setTemplate(null)}>
+                  <button type="button" className="lux-link" onClick={() => setTemplate(null)}>
                     clear
                   </button>
                 </p>
               )}
-              <label className="studio-credit-option" style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
+
+              <label className="lux-check">
                 <input
                   type="checkbox"
                   checked={combo}
                   onChange={(event) => setCombo(event.target.checked)}
                 />
-                Pair as a full set — wear all uploads together (needs 2+ photos, same batch)
+                <span>
+                  Pair as a full set — wear all uploads together <em>(needs 2+ photos, same batch)</em>
+                </span>
               </label>
               {config.checkoutAvailable && session.data && (
-                <label className="studio-credit-option">
+                <label className="lux-check">
                   <input
                     type="checkbox"
                     checked={useCredits}
                     onChange={(event) => setUseCredits(event.target.checked)}
                   />
-                  Use purchased credits · 4 per product photo
+                  <span>
+                    Use purchased credits · <strong>4 per product photo</strong>
+                  </span>
                 </label>
               )}
-              <button type="submit" className="jt-btn full" disabled={running || !files.length}>
-                {running ? 'Creating studio images…' : useCredits ? `Generate · ${files.length * 4} credits` : 'Generate 4 shots'}
+
+              {/* Thin-outline generate button */}
+              <button type="submit" className="lux-generate" disabled={running || !files.length}>
+                <span className="lux-gen-rule" aria-hidden="true" />
+                {running ? 'Composing your four shots…' : useCredits ? `Generate · ${files.length * 4} credits` : 'Generate 4 shots'}
+                <span className="lux-gen-rule" aria-hidden="true" />
               </button>
-              <button type="button" className="jt-ghost" onClick={() => void loadSample()}>
-                Try a sample product (no upload needed)
-              </button>
-              <button type="button" className="jt-ghost" disabled={!lastZip} onClick={() => lastZip && (location.href = lastZip)}>
-                Download ZIP of last batch
-              </button>
-              <button
-                type="button"
-                className="jt-ghost"
-                disabled={!lastFiles.current.length || running}
-                onClick={() => void run(lastFiles.current)}
-              >
-                Retry last batch
-              </button>
+              <div className="lux-aux">
+                <button type="button" className="lux-ghost" onClick={() => void loadSample()}>
+                  Try a sample — no upload
+                </button>
+                <button
+                  type="button"
+                  className="lux-ghost"
+                  disabled={!lastFiles.current.length || running}
+                  onClick={() => void run(lastFiles.current)}
+                >
+                  Retry last batch
+                </button>
+              </div>
               {error && (
-                <p className="jt-err" role="alert">
+                <p className="lux-err" role="alert">
                   {error}
                 </p>
               )}
-              <p className="note">
+              <p className="lux-note muted">
                 {status
                   ? `Spent $${status.budget.totalCost.toFixed(2)} / $${status.budget.limit} · Free left: ${status.quota.left}/${status.quota.free}`
                   : 'Budget: …'}
@@ -514,39 +632,44 @@ function StudioPage() {
           </form>
 
           {result && (
-            <div className="jt-results" id="results" aria-live="polite">
-              <div className="studio-section-heading">
-                <h3>
-                  Batch {result.batchId} · {result.kind}
-                  {result.template ? ` · ${TEMPLATES.find((t) => t.id === result.template)?.name ?? result.template}` : ''} ·{' '}
-                  {result.demo ? 'DEMO composites' : 'LIVE images'}
-                </h3>
-                <a className="button" href={result.zipUrl}>
-                  Download ZIP
+            <div className="lux-results" id="results" aria-live="polite">
+              <div className="lux-result-head">
+                <div>
+                  <p className="lux-eyebrow sm">Finished suite</p>
+                  <h3>
+                    Batch {result.batchId} · {result.kind}
+                    {result.template ? ` · ${TEMPLATES.find((t) => t.id === result.template)?.name ?? result.template}` : ''} ·{' '}
+                    {result.demo ? 'DEMO' : 'LIVE'}
+                  </h3>
+                </div>
+                <a className="lux-zip" href={result.zipUrl}>
+                  ↓ Download ZIP
                 </a>
               </div>
               {result.combo?.requested && (
-                <p className="muted">
+                <p className="lux-note muted">
                   {result.combo.rendered
-                    ? 'Full-set look included below (all pieces worn together).'
+                    ? 'Full-set look included below — all pieces worn together.'
                     : `Full-set look skipped: ${result.combo.error ?? 'needs 2+ separable photos'}.`}
                 </p>
               )}
               {Boolean(result.images?.failed) && (
-                <p className="muted">
+                <p className="lux-note muted">
                   Some images could not be generated.{' '}
                   {result.paid ? 'The ZIP contains the available files.' : 'Illustrated fallbacks are labeled below.'}
                 </p>
               )}
-              {result.writing?.copy && <p className="muted">{result.writing.copy}</p>}
+              {result.writing?.copy && <p className="lux-note">{result.writing.copy}</p>}
               {result.items.map((item) => (
-                <div className="jt-result-group" key={`${item.source}-${item.fileName}`}>
+                <div className="lux-group" key={`${item.source}-${item.fileName}`}>
                   <h4>
-                    {item.source === 0 ? 'Full set' : `Source ${item.source}`} · {item.fileName}
+                    <span>{item.source === 0 ? 'Full set' : `Source ${item.source}`}</span> · {item.fileName}
                   </h4>
-                  <div className="shots">
-                    {item.outputs.map((output) => (
-                      <figure className="shot" key={output.url}>
+                  {/* 4-shot horizontal filmstrip, swipe on mobile */}
+                  <div className="lux-film" role="list" aria-label={`${item.fileName} four shots`}>
+                    {item.outputs.map((output, idx) => (
+                      <figure className="lux-frame" key={output.url} role="listitem">
+                        <span className="lux-frame-n">{String(idx + 1).padStart(2, '0')}</span>
                         <img loading="lazy" src={output.url} alt={output.label} />
                         <figcaption>
                           {output.label}
@@ -557,7 +680,16 @@ function StudioPage() {
                   </div>
                 </div>
               ))}
+              <a className="lux-zip full" href={result.zipUrl}>
+                ↓ Download full ZIP — ready for Etsy
+              </a>
             </div>
+          )}
+          {/* Last-batch ZIP stays reachable even before a new result renders */}
+          {!result && lastZip && (
+            <a className="lux-zip ghost" href={lastZip}>
+              ↓ Download ZIP of last batch
+            </a>
           )}
         </div>
       </section>
