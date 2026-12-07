@@ -349,52 +349,84 @@ button:disabled {
   color: var(--color-muted);
 }
 
-/* Jewelry studio */
-body { background: #faf8f4; }
-.page { max-width: 76rem; padding-inline: clamp(1rem, 4vw, 3rem); }
-.site-header { min-height: 4.5rem; border-bottom: 1px solid var(--color-line); }
-.site-header .brand { font-family: Georgia, serif; font-weight: 500; font-size: clamp(1rem,2.6vw,1.42rem); }
-.site-header nav { align-items: center; gap: clamp(.75rem, 2vw, 1.5rem); }
-.studio-hero { display:grid; grid-template-columns: .92fr 1.08fr; align-items:center; gap: clamp(1.5rem,5vw,4rem); margin-block: clamp(3rem,8vw,7rem); }
-.studio-hero h1 { margin:0; font-family: Georgia,serif; letter-spacing:-.045em; font-weight:400; font-size:clamp(3rem,5.9vw,5.4rem); max-width: 12ch; line-height:.99; }
-.studio-hero-copy > p { font-size:1rem; line-height:1.65; color:var(--color-muted); max-width:31ch; margin:1.25rem 0 1.45rem; }
-.studio-hero-actions { display:flex; align-items:center; flex-wrap:wrap; gap:.75rem 1.25rem; }
-.studio-hero-actions .primary { padding:.65rem 1rem; color:#fffdf8; background:#43331e; border:1px solid #43331e; border-radius:4px; }
-.studio-hero-actions .primary:hover { background:#5d492d; }
-.studio-link { display:inline-flex; align-items:center; justify-content:center; min-height:44px; width:fit-content; text-decoration:none; }
-.studio-text-link { color:#49351e; background:none; border:0; padding:.4rem 0; text-decoration:underline; text-underline-offset:4px; font-weight:650; cursor:pointer; min-height:44px; display:inline-flex; align-items:center; }
-.studio-hero-figure,.studio-contact-sheet figure { margin:0; }
-.studio-contact-sheet { display:grid; grid-template-columns:.8fr 1.35fr .85fr; gap:5px; background:#e8e0d4; padding:5px; }
-.studio-contact-sheet img { width:100%; height:clamp(10rem,32vw,25rem); object-fit:cover; display:block; }
-.studio-contact-sheet figcaption { background:#faf8f4; font-size:.75rem; color:#514436; padding:.55rem .45rem; min-height:2.2rem; }
-.studio-figure-note { margin-top:.55rem; color:var(--color-muted); font-size:.75rem; }
-.studio-workbench { scroll-margin-top:1.25rem; border-block:1px solid var(--color-line); padding-block:1.75rem 2.5rem; }
-.studio-section-heading { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:.4rem 1rem; margin-bottom:1.3rem; }
-.studio-section-heading h2,.studio-pricing h2 { margin:0; font:400 clamp(1.6rem,4vw,2.6rem)/1.1 Georgia,serif; letter-spacing:-.025em; }
-.studio-section-heading p { color:var(--color-muted); font-size:.875rem; margin:0; }
-.studio-controls { display:grid; grid-template-columns:1fr 1.1fr; padding:0; border:0; margin:0; min-inline-size:0; gap:clamp(1.2rem,4vw,3rem); }
-.studio-upload { position:relative; display:flex; min-height:10rem; padding:1.2rem; border:1px dashed #aa987e; background:#f5efe5; flex-direction:column; align-items:center; justify-content:center; gap:.45rem; color:#49351e; text-align:center; cursor:pointer; }
-.studio-upload:hover { background:#f1e8da; }
-.studio-upload span { color:var(--color-muted); font-size:.85rem; }
-.studio-upload input { position:absolute; inset:0; opacity:0; width:100%; height:100%; cursor:pointer; }
-.studio-upload:focus-within, .studio-text-link:focus-visible { outline:2px solid #72552c; outline-offset:4px; }
-.studio-field-label { font-weight:700; margin:0 0 .55rem; }
-.studio-settings .tool-chips { margin:0 0 1rem; border:0; min-inline-size:0; padding:0; }
-.studio-settings .chip { min-height:40px; }
-.studio-settings .chip[aria-pressed="true"] { background:#43331e; color:#fffdf8; border-color:#43331e; }
-.studio-credit-option { display:flex; align-items:center; gap:.55rem; margin:.5rem 0 1rem; font-size:.9rem; }
-.studio-credit-option input { width:auto; accent-color:#43331e; }
-.studio-generate { min-height:44px; }
-.studio-generate:disabled { opacity:.56; cursor:not-allowed; }
-.studio-results { margin-top:2.5rem; }
-.studio-result-group h3 { margin-block:1.15rem .6rem; overflow-wrap:anywhere; }
-.studio-pricing { display:grid; grid-template-columns:1fr .85fr; gap:1.5rem clamp(1rem,6vw,5rem); padding:clamp(2rem,6vw,4rem) 0 0; scroll-margin-top:1rem; }
-.studio-pricing > div:first-child p { color:var(--color-muted); max-width:39ch; margin-block:.65rem .2rem; }
-.studio-pricing .plans { grid-template-columns:1fr; margin:0; }
-.studio-pricing > .muted,.studio-pricing > .error { grid-column:2; margin:0; }
-@media(max-width: 760px) {
-  .studio-hero,.studio-controls,.studio-pricing { grid-template-columns:1fr; }
-  .studio-hero { margin-block:2.6rem; }
-  .studio-contact-sheet img { height:clamp(8.5rem,39vw,18rem); }
-  .studio-pricing > .muted,.studio-pricing > .error { grid-column:auto; }
-}
+/* Jewelry studio — warm-paper Etsy landing (approved after-desktop/mobile).
+   Page-scoped under .jt so the site chrome (header/footer/dialogs) is untouched. */
+.jt { max-width: 63.75rem; margin: 0 auto; padding: 0 1rem 4.5rem; color: var(--color-ink); }
+.jt-strip { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 0.625rem; margin: 0 -1rem; padding: 0.625rem 1rem; background: rgb(250 248 244 / 0.92); backdrop-filter: blur(8px); border-bottom: 1px solid var(--color-line); }
+.jt-brand { font-weight: 800; letter-spacing: 0.2px; white-space: nowrap; }
+.jt-badge { font-size: 0.75rem; background: var(--color-ink); color: #fff; border-radius: 999px; padding: 0.2rem 0.625rem; white-space: nowrap; }
+.jt-pill { font-size: 0.75rem; border: 1px solid var(--color-line); border-radius: 999px; padding: 0.2rem 0.625rem; color: var(--color-muted); background: #fff; white-space: nowrap; }
+.jt-strip-cta { margin-left: auto; background: var(--color-accent); color: #fff; border-radius: 999px; padding: 0.55rem 1.1rem; font-weight: 700; font-size: 0.875rem; text-decoration: none; white-space: nowrap; }
+.jt-hero { padding: 2.125rem 0 0.5rem; text-align: left; }
+.jt-eyebrow { display: inline-block; font-size: 0.78rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--color-accent); background: #fff; border: 1px solid var(--color-line); border-radius: 999px; padding: 0.3rem 0.75rem; margin: 0 0 0.75rem; }
+.jt h1 { font: 700 clamp(1.875rem, 6.4vw, 3.25rem) / 1.08 Georgia, "Times New Roman", serif; margin: 0 0 0.625rem; letter-spacing: -0.01em; }
+.jt h1 em { font-style: italic; color: var(--color-accent); }
+.jt-lede { color: var(--color-muted); font-size: clamp(0.95rem, 2.6vw, 1.125rem); margin: 0 0 1.125rem; max-width: 34em; }
+.jt-cta-row { display: flex; gap: 0.625rem; flex-wrap: wrap; margin-bottom: 0.875rem; }
+.jt-btn { display: inline-block; padding: 0.875rem 1.375rem; border: 0; border-radius: 0.875rem; background: var(--color-accent); color: #fff; font-size: 1rem; font-weight: 700; text-decoration: none; text-align: center; cursor: pointer; }
+.jt-btn.sec { background: #fff; color: var(--color-ink); border: 1px solid var(--color-line); }
+.jt-btn.full { display: block; width: 100%; margin-top: 0.375rem; }
+.jt-btn.full:disabled { opacity: 0.5; }
+.jt-trust { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; color: var(--color-muted); font-size: 0.84rem; margin: 0; padding: 0; list-style: none; }
+.jt-trust li::before { content: "✓ "; color: var(--color-accent); font-weight: 700; }
+.jt-block { margin-top: 1.625rem; scroll-margin-top: 4rem; }
+.jt-kicker { font-size: 0.78rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--color-accent); margin: 0 0 0.375rem; }
+.jt h2 { font: 700 clamp(1.3rem, 4.4vw, 1.875rem) / 1.2 Georgia, serif; margin: 0 0 0.5rem; }
+.jt-secs { color: var(--color-muted); margin: 0 0 0.875rem; max-width: 38em; }
+.jt-card, .jt-tool, .jt-frame, .jt-shot, .jt-step, .jt-f, .jt-block details { background: var(--color-surface); border: 1px solid var(--color-line); border-radius: 0.875rem; }
+.jt-ba { display: grid; gap: 0.75rem; grid-template-columns: 1fr; }
+@media (min-width: 45rem) { .jt-ba { grid-template-columns: 1fr 1.4fr; } }
+.jt-frame { margin: 0; overflow: hidden; }
+.jt-frame figcaption { padding: 0.625rem 0.75rem; font-size: 0.8125rem; color: var(--color-muted); border-top: 1px solid var(--color-line); }
+.jt-frame figcaption strong { color: var(--color-ink); }
+.jt-contain { width: 100%; aspect-ratio: 1; object-fit: contain; display: block; background: #fff; }
+.jt-tag { display: inline-block; font-size: 0.72rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; border-radius: 999px; padding: 0.2rem 0.625rem; margin-right: 0.375rem; }
+.jt-tag.before { background: #efe9dd; color: #6f5629; }
+.jt-tag.after { background: var(--color-ink); color: #fff; }
+.jt-after-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; padding: 0.75rem; background: #fff; }
+.jt-mini { border: 1px solid var(--color-line); border-radius: 0.625rem; overflow: hidden; background: #fbfaf7; text-align: center; }
+.jt-mini img { width: 100%; aspect-ratio: 1; display: block; object-fit: cover; background: #fff; }
+.jt-mini p { margin: 0.375rem 0.25rem 0.5rem; font-size: 0.75rem; color: var(--color-muted); }
+.jt-mini p strong { display: block; color: var(--color-ink); font-size: 0.78rem; }
+.jt-fidelity { font-size: 0.8125rem; color: var(--color-muted); background: #fff; border: 1px dashed var(--color-line); border-radius: 0.75rem; padding: 0.625rem 0.75rem; margin-top: 0.625rem; }
+.jt-shots { display: grid; gap: 0.75rem; grid-template-columns: 1fr; }
+@media (min-width: 45rem) { .jt-shots { grid-template-columns: repeat(4, 1fr); } }
+.jt-shot { overflow: hidden; }
+.jt-shot img { width: 100%; aspect-ratio: 1; display: block; object-fit: cover; background: #fbfaf7; border-bottom: 1px solid var(--color-line); }
+.jt-shot-txt { padding: 0.625rem 0.75rem; }
+.jt-shot-txt strong { font-size: 0.9rem; }
+.jt-shot-txt p { margin: 0.25rem 0 0; font-size: 0.8125rem; color: var(--color-muted); }
+.jt-steps { display: grid; gap: 0.75rem; grid-template-columns: 1fr; }
+@media (min-width: 45rem) { .jt-steps { grid-template-columns: repeat(3, 1fr); } }
+.jt-step { padding: 1rem; }
+.jt-n { width: 1.875rem; height: 1.875rem; border-radius: 50%; background: var(--color-ink); color: #fff; font-weight: 800; display: flex; align-items: center; justify-content: center; font-size: 0.9375rem; margin-bottom: 0.5rem; }
+.jt-step strong { display: block; margin-bottom: 0.25rem; }
+.jt-step p { margin: 0; font-size: 0.84rem; color: var(--color-muted); }
+.jt-tool { padding: 1.125rem; margin: 0; }
+@media (min-width: 45rem) { .jt-tool { padding: 1.375rem; } }
+.jt-tool-title { font: 700 clamp(1.3rem, 4.4vw, 1.875rem) / 1.2 Georgia, serif; margin: 0 0 0.5rem; }
+.jt-label { font-weight: 700; display: block; margin: 0.75rem 0 0.25rem; }
+.jt-controls { border: 0; padding: 0; margin: 0; min-inline-size: 0; }
+.jt-controls input[type="file"] { width: 100%; margin: 0.5rem 0; font-size: 0.9375rem; }
+.jt-ghost { background: #fff; color: var(--color-ink); border: 1px solid var(--color-line); margin-top: 0.5rem; display: block; width: 100%; padding: 0.8125rem; border-radius: 0.875rem; font-size: 0.9375rem; font-weight: 600; cursor: pointer; }
+.jt-ghost:disabled { opacity: 0.5; cursor: default; }
+.jt-err { background: #fdecec; border: 1px solid #f5b5b5; color: #8f1d1d; border-radius: 0.75rem; padding: 0.625rem; margin-top: 0.625rem; }
+.jt-results { margin-top: 1rem; }
+.jt-result-group h4 { margin: 1rem 0 0.5rem; overflow-wrap: anywhere; }
+.jt-free-grid { display: grid; gap: 0.75rem; grid-template-columns: 1fr; }
+@media (min-width: 45rem) { .jt-free-grid { grid-template-columns: repeat(3, 1fr); } }
+.jt-f { padding: 0.875rem; }
+.jt-big { font: 700 1.625rem / 1 Georgia, serif; color: var(--color-accent); }
+.jt-f p { margin: 0.375rem 0 0; font-size: 0.84rem; color: var(--color-muted); }
+.jt-block details { padding: 0.8125rem 0.9375rem; margin: 0.5rem 0; }
+.jt-block summary { font-weight: 700; cursor: pointer; font-size: 0.9375rem; }
+.jt-block details p { margin: 0.5rem 0 0; font-size: 0.875rem; color: #3d3831; }
+.jt-foot { color: var(--color-muted); font-size: 0.78rem; margin-top: 1.75rem; border-top: 1px solid var(--color-line); padding-top: 0.875rem; }
+.jt a { color: var(--color-accent); }
+.jt .jt-btn, .jt .jt-strip-cta { color: #fff; }
+
+/* Pricing beside the free-trial copy (kept from the previous home layout). */
+.studio-pricing { display: grid; grid-template-columns: 1fr; gap: 1rem; padding: 2rem 0 0; scroll-margin-top: 1rem; }
+@media (min-width: 45rem) { .studio-pricing { grid-template-columns: 1fr 0.85fr; gap: 1.5rem; } }
+.studio-pricing > div:first-child p { color: var(--color-muted); max-width: 39ch; margin: 0.65rem 0 0.2rem; }
+.studio-pricing .plans { grid-template-columns: 1fr; margin: 0; }

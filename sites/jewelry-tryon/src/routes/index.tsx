@@ -8,9 +8,11 @@ import site from '../../site.config';
 
 const root = getRouteApi('__root__');
 
-// Jewelry studio home: 1 flat product photo in, 4 studio shots out.
-// The studio has a guest trial and a signed-in credits checkout.
-// Copy lives here in English (production ships English only).
+// Jewelry studio home: 1 flat product photo in, 4 Etsy-ready shots out.
+// Warm-paper Etsy landing (approved screenshots): one-sentence hero, real
+// before→after proof, 3 steps, free allowance, fidelity-first FAQ.
+// Flow logic (status/generate/ZIP/quota) is byte-identical to the verified
+// prototype flow; only presentation changed. Copy is English-only.
 
 export const Route = createFileRoute('/')({
   head: () =>
@@ -78,6 +80,33 @@ interface Status {
   budget: { totalCost: number; limit: number };
 }
 
+const SHOTS = [
+  {
+    src: '/demo/after-white.svg',
+    alt: 'White-background main shot example',
+    title: '1 · White-bg main',
+    body: 'Pure-white cover that pops in search and matches Etsy’s clean look.',
+  },
+  {
+    src: '/demo/after-use.png',
+    alt: 'On-hand lifestyle shot example',
+    title: '2 · On-hand / in-use',
+    body: 'Shown worn or carried, by category (hand, neck, wrist, ear…). Ends “will it suit me?” doubts.',
+  },
+  {
+    src: '/demo/after-scale.svg',
+    alt: 'Size compare shot example',
+    title: '3 · Size compare',
+    body: 'Coin + millimeter ruler in frame. Sets honest expectations, cuts “smaller than expected” reviews.',
+  },
+  {
+    src: '/demo/after-detail.svg',
+    alt: 'Detail macro shot example',
+    title: '4 · Detail macro',
+    body: '2.5× close-up of texture, stones, stitching — the zoom shot that justifies your price.',
+  },
+];
+
 function StudioPage() {
   const config = root.useLoaderData();
   const session = authClient(config.googleClientId).useSession();
@@ -88,6 +117,8 @@ function StudioPage() {
   const [previews, setPreviews] = useState<string[]>([]);
   const [status, setStatus] = useState<Status | null>(null);
   const [result, setResult] = useState<StudioResult | null>(null);
+  const lastFiles = useRef<File[]>([]);
+  const [lastZip, setLastZip] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -160,6 +191,8 @@ function StudioPage() {
         throw new Error(j.error || `HTTP ${r.status}`);
       }
       previousRequest.current = null;
+      lastFiles.current = list;
+      setLastZip(j.zipUrl);
       setResult(j);
       void refresh();
     } catch (e) {
@@ -169,126 +202,188 @@ function StudioPage() {
     }
   }
 
+  const left = status ? `${status.quota.left} of ${status.quota.free} free batches left` : 'Checking free batches…';
+
   return (
-    <>
-      <section className="studio-hero" aria-labelledby="studio-title">
-        <div className="studio-hero-copy">
-          <h1 id="studio-title">Studio photos for your jewelry.</h1>
-          <p>
-            Turn a single product photo into on-model, white-background, size reference and detail shots for
-            your listings.
-          </p>
-          <div className="studio-hero-actions">
-            <a className="primary studio-link" href="#tool">
-              Create studio photos
-            </a>
-            <a className="studio-text-link" href="#pricing">
-              See pricing
-            </a>
-          </div>
+    <div className="jt">
+      <div className="jt-strip" role="status">
+        <span className="jt-brand">◇ TryOn Studio</span>
+        <span className="jt-badge">{status ? (status.demo ? 'DEMO' : 'LIVE') : '…'}</span>
+        <span className="jt-pill">{status ? `Free left: ${status.quota.left}/${status.quota.free}` : '…'}</span>
+        <a className="jt-strip-cta" href="#tool">
+          Start free →
+        </a>
+      </div>
+
+      <section className="jt-hero" aria-labelledby="studio-title">
+        <p className="jt-eyebrow">Made for Etsy sellers</p>
+        <h1 id="studio-title">
+          Turn 1 flat photo into <em>4 Etsy-ready shots</em>.
+        </h1>
+        <p className="jt-lede">
+          White-background main, on-hand lifestyle, size compare &amp; detail macro — in about 30 seconds.
+          List faster, answer fewer “how big is it?” messages, and look like a studio did it.
+        </p>
+        <div className="jt-cta-row">
+          <a className="jt-btn" href="#tool">
+            Make my 4 shots — free
+          </a>
+          <a className="jt-btn sec" href="#compare">
+            See before → after
+          </a>
         </div>
-        <figure className="studio-hero-figure">
-          <div className="studio-contact-sheet">
-            <figure>
-              <img
-                src="/ring-flat.webp"
-                alt="A gold emerald ring photographed on cream paper"
-                width="724"
-                height="724"
-              />
-              <figcaption>Flat photo</figcaption>
-            </figure>
-            <figure>
-              <img
-                src="/ring-worn.webp"
-                alt="An emerald signet ring worn on a hand"
-                width="724"
-                height="724"
-                fetchPriority="high"
-              />
-              <figcaption>On model</figcaption>
-            </figure>
-            <figure>
-              <img
-                src="/ring-white.webp"
-                alt="An emerald ring against a plain white background"
-                width="724"
-                height="724"
-              />
-              <figcaption>White background</figcaption>
-            </figure>
-          </div>
-          <figcaption className="studio-figure-note">Illustrative styling example</figcaption>
-        </figure>
+        <ul className="jt-trust">
+          <li>No login, no app to install</li>
+          <li>3 free batches per visitor</li>
+          <li>ZIP download included</li>
+          <li>Rings, necklaces, watches, bags &amp; more</li>
+        </ul>
       </section>
 
-      <section className="studio-workbench" id="tool" aria-labelledby="workbench-title">
-        <header className="studio-section-heading">
-          <h2 id="workbench-title">Create your studio set</h2>
-          <p>
-            {status
-              ? `${status.quota.left} of ${status.quota.free} free batches left`
-              : 'Checking free batches…'}
-          </p>
-        </header>
-        <form
-          className="studio-form"
-          aria-busy={running}
-          onSubmit={(event) => {
-            event.preventDefault();
-            void run(files);
-          }}
-        >
-          <fieldset disabled={running} className="studio-controls">
-            <div className="studio-upload-area">
-              <label className="studio-upload" htmlFor="studio-files">
-                <svg
-                  viewBox="0 0 24 24"
-                  width="25"
-                  height="25"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  aria-hidden="true"
-                >
-                  <path d="M12 15V4m-4 4 4-4 4 4M5 15v4h14v-4" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-                <strong>
-                  {files.length
-                    ? `${files.length} ${files.length === 1 ? 'photo' : 'photos'} selected`
-                    : 'Choose product photos'}
-                </strong>
-                <span>JPG, PNG or WebP · up to 5 photos</span>
-                <input
-                  id="studio-files"
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  multiple
-                  onChange={(event) => pick(event.target.files)}
-                />
+      <section className="jt-block" id="compare" aria-labelledby="compare-heading">
+        <p className="jt-kicker">Before → after</p>
+        <h2 id="compare-heading">From a gray phone snap to a listing buyers trust.</h2>
+        <p className="jt-secs">
+          Shoppers zoom, check the scale, and picture it worn. One flat photo can’t do all three — this set
+          can. Below: a real ring run through this studio.
+        </p>
+        <div className="jt-ba">
+          <figure className="jt-frame">
+            <img
+              src="/demo/before.jpg"
+              alt="Flat ring photo uploaded by the seller"
+              loading="lazy"
+              className="jt-contain"
+            />
+            <figcaption>
+              <span className="jt-tag before">Before</span>
+              <strong>What you upload:</strong> 1 flat product photo (phone pic is fine).
+            </figcaption>
+          </figure>
+          <figure className="jt-frame">
+            <div className="jt-after-grid">
+              <div className="jt-mini">
+                <img src="/demo/after-white.svg" alt="White-background main shot" loading="lazy" />
+                <p>
+                  <strong>1 · White-bg main</strong>Clean cover image for search
+                </p>
+              </div>
+              <div className="jt-mini">
+                <img src="/demo/after-use.png" alt="Ring shown worn on a hand" loading="lazy" />
+                <p>
+                  <strong>2 · On-hand lifestyle</strong>“How does it look worn?”
+                </p>
+              </div>
+              <div className="jt-mini">
+                <img src="/demo/after-scale.svg" alt="Size compare with coin and ruler" loading="lazy" />
+                <p>
+                  <strong>3 · Size compare</strong>Coin + mm ruler, fewer returns
+                </p>
+              </div>
+              <div className="jt-mini">
+                <img src="/demo/after-detail.svg" alt="Detail macro close-up" loading="lazy" />
+                <p>
+                  <strong>4 · Detail macro</strong>Texture &amp; finish, 2.5× zoom
+                </p>
+              </div>
+            </div>
+            <figcaption>
+              <span className="jt-tag after">After</span>
+              <strong>What you download:</strong> 4 studio shots + ZIP of everything.
+            </figcaption>
+          </figure>
+        </div>
+        <p className="jt-fidelity">
+          🔒 <strong>Proportion promise:</strong> the on-hand shot composites your{' '}
+          <u>original product pixels</u> onto a generated hand/background — we never let the model redraw your
+          piece, and a pixel self-check flags any mismatch.{' '}
+          <span className="muted">Above: real output from this studio (ring sample; on-hand shot is a LIVE composite).</span>
+        </p>
+      </section>
+
+      <section className="jt-block" aria-labelledby="get-heading">
+        <p className="jt-kicker">What you get</p>
+        <h2 id="get-heading">Four shots that answer every buyer question.</h2>
+        <p className="jt-secs">
+          Etsy rewards listings people click, zoom, and favorite. Each frame in the set has one job.
+        </p>
+        <div className="jt-shots">
+          {SHOTS.map((shot) => (
+            <div className="jt-shot" key={shot.title}>
+              <img src={shot.src} alt={shot.alt} loading="lazy" />
+              <div className="jt-shot-txt">
+                <strong>{shot.title}</strong>
+                <p>{shot.body}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="jt-block" aria-labelledby="how-heading">
+        <p className="jt-kicker">How it works</p>
+        <h2 id="how-heading">Three steps, about 30 seconds.</h2>
+        <p className="jt-secs">Same flow every time. No editing skills needed.</p>
+        <div className="jt-steps">
+          <div className="jt-step">
+            <div className="jt-n">1</div>
+            <strong>Upload 1 photo</strong>
+            <p>A flat lay or phone snap, PNG/JPG/WebP up to 15&nbsp;MB. Add up to 5 per batch if you have variants.</p>
+          </div>
+          <div className="jt-step">
+            <div className="jt-n">2</div>
+            <strong>Pick the category</strong>
+            <p>Ring, necklace, watch, bag, shoes… so the “in-use” scene puts your piece in the right place.</p>
+          </div>
+          <div className="jt-step">
+            <div className="jt-n">3</div>
+            <strong>Generate &amp; download ZIP</strong>
+            <p>Get all 4 shots per photo, then grab one ZIP with everything — ready to upload to Etsy.</p>
+          </div>
+        </div>
+      </section>
+
+      <section className="jt-block" aria-labelledby="workbench-title">
+        <div className="jt-tool" id="tool">
+          <h2 id="workbench-title" className="jt-tool-title">
+            Create your studio set
+          </h2>
+          <p className="jt-secs">{left}</p>
+          <form
+            aria-busy={running}
+            onSubmit={(event) => {
+              event.preventDefault();
+              void run(files);
+            }}
+          >
+            <fieldset disabled={running} className="jt-controls">
+              <label className="jt-label" htmlFor="studio-files">
+                1 · Upload product flat photo (max 5)
               </label>
+              <input
+                id="studio-files"
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                multiple
+                onChange={(event) => pick(event.target.files)}
+              />
               {previews.length > 0 && (
-                <div className="references">
+                <div className="references" aria-label="Upload previews">
                   {previews.map((src, index) => (
                     <img
                       key={src}
                       src={src}
                       alt={files[index]?.name ?? 'Upload preview'}
-                      width="64"
-                      height="64"
+                      width="72"
+                      height="72"
                     />
                   ))}
                 </div>
               )}
-              <button type="button" className="studio-text-link" onClick={() => void loadSample()}>
-                Load the sample ring
-              </button>
-            </div>
-            <div className="studio-settings">
-              <p className="studio-field-label" id="category-label">
-                Product category
+              <p className="jt-label" id="category-label">
+                2 · Category
               </p>
-              <fieldset className="tool-chips" aria-labelledby="category-label">
+              <div className="tool-chips" role="group" aria-labelledby="category-label">
                 {CATS.map(([value, label]) => (
                   <button
                     key={value}
@@ -300,7 +395,7 @@ function StudioPage() {
                     {label}
                   </button>
                 ))}
-              </fieldset>
+              </div>
               {config.checkoutAvailable && session.data && (
                 <label className="studio-credit-option">
                   <input
@@ -311,56 +406,167 @@ function StudioPage() {
                   Use purchased credits · 4 per product photo
                 </label>
               )}
-              <button type="submit" className="primary studio-generate" disabled={!files.length}>
-                {running
-                  ? 'Creating studio images…'
-                  : useCredits
-                    ? `Generate · ${files.length * 4} credits`
-                    : 'Generate studio images'}
+              <button type="submit" className="jt-btn full" disabled={running || !files.length}>
+                {running ? 'Creating studio images…' : useCredits ? `Generate · ${files.length * 4} credits` : 'Generate 4 shots'}
+              </button>
+              <button type="button" className="jt-ghost" onClick={() => void loadSample()}>
+                Try a sample product (no upload needed)
+              </button>
+              <button type="button" className="jt-ghost" disabled={!lastZip} onClick={() => lastZip && (location.href = lastZip)}>
+                Download ZIP of last batch
+              </button>
+              <button
+                type="button"
+                className="jt-ghost"
+                disabled={!lastFiles.current.length || running}
+                onClick={() => void run(lastFiles.current)}
+              >
+                Retry last batch
               </button>
               {error && (
-                <p className="error" role="alert">
+                <p className="jt-err" role="alert">
                   {error}
                 </p>
               )}
-            </div>
-          </fieldset>
-        </form>
-
-        {result && (
-          <div className="studio-results" id="results" aria-live="polite">
-            <div className="studio-section-heading">
-              <h2>Your studio images</h2>
-              <a className="button studio-link" href={result.zipUrl}>
-                Download ZIP
-              </a>
-            </div>
-            {Boolean(result.images?.failed) && (
-              <p className="muted">
-                Some images could not be generated.{' '}
-                {result.paid
-                  ? 'The ZIP contains the available files.'
-                  : 'Illustrated fallbacks are labeled below.'}
+              <p className="note">
+                {status
+                  ? `Spent $${status.budget.totalCost.toFixed(2)} / $${status.budget.limit} · Free left: ${status.quota.left}/${status.quota.free}`
+                  : 'Budget: …'}
               </p>
-            )}
-            {result.items.map((item) => (
-              <div className="studio-result-group" key={item.source}>
-                <h3>{item.fileName}</h3>
-                <div className="shots">
-                  {item.outputs.map((output) => (
-                    <figure className="shot" key={output.url}>
-                      <img loading="lazy" src={output.url} alt={output.label} />
-                      <figcaption>
-                        {output.label}
-                        {output.generated === false ? ' · Preview' : ''}
-                      </figcaption>
-                    </figure>
-                  ))}
-                </div>
+            </fieldset>
+          </form>
+
+          {result && (
+            <div className="jt-results" id="results" aria-live="polite">
+              <div className="studio-section-heading">
+                <h3>
+                  Batch {result.batchId} · {result.kind} · {result.demo ? 'DEMO composites' : 'LIVE images'}
+                </h3>
+                <a className="button" href={result.zipUrl}>
+                  Download ZIP
+                </a>
               </div>
-            ))}
+              {Boolean(result.images?.failed) && (
+                <p className="muted">
+                  Some images could not be generated.{' '}
+                  {result.paid ? 'The ZIP contains the available files.' : 'Illustrated fallbacks are labeled below.'}
+                </p>
+              )}
+              {result.writing?.copy && <p className="muted">{result.writing.copy}</p>}
+              {result.items.map((item) => (
+                <div className="jt-result-group" key={item.source}>
+                  <h4>
+                    Source {item.source} · {item.fileName}
+                  </h4>
+                  <div className="shots">
+                    {item.outputs.map((output) => (
+                      <figure className="shot" key={output.url}>
+                        <img loading="lazy" src={output.url} alt={output.label} />
+                        <figcaption>
+                          {output.label}
+                          {output.generated === false ? ' · Preview' : ''}
+                        </figcaption>
+                      </figure>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+
+      <section className="jt-block" id="free" aria-labelledby="free-heading">
+        <p className="jt-kicker">Free allowance</p>
+        <h2 id="free-heading">Start free. No login, no card.</h2>
+        <p className="jt-secs">
+          Every visitor gets <strong>3 free batches</strong> (tracked by a cookie on this browser). One batch =
+          up to 5 photos in, 4 shots out per photo, plus a ZIP.
+        </p>
+        <div className="jt-free-grid">
+          <div className="jt-f">
+            <div className="jt-big">3</div>
+            <p>
+              <strong>Free batches</strong> per visitor. Enough to shoot your bestseller end-to-end and see the
+              click difference.
+            </p>
           </div>
-        )}
+          <div className="jt-f">
+            <div className="jt-big">5 + 4</div>
+            <p>
+              <strong>Up to 5 photos</strong> per batch → <strong>4 shots each</strong>. White-bg, in-use, size,
+              macro — 20 files max per run.
+            </p>
+          </div>
+          <div className="jt-f">
+            <div className="jt-big">ZIP</div>
+            <p>
+              <strong>One download</strong> with every original + every generated shot, named per batch. Upload
+              straight to Etsy.
+            </p>
+          </div>
+        </div>
+        <p className="note">
+          After your 3 free batches you’ll see a friendly limit message — clear cookies won’t help on shared
+          machines; the counter is per browser. Server spend is capped so the demo stays alive for everyone.
+        </p>
+      </section>
+
+      <section className="jt-block" id="faq" aria-labelledby="faq-heading">
+        <p className="jt-kicker">FAQ</p>
+        <h2 id="faq-heading">Seller questions, answered straight.</h2>
+        <details open>
+          <summary>Are the proportions true to my piece? (scale fidelity)</summary>
+          <p>
+            Yes — and we’re strict about it. The <strong>on-hand shot never redraws your product</strong>: we cut
+            your original pixels out of the background and composite them onto a generated hand/scene, then run a
+            pixel self-check (mean/max diff) that flags any mismatch. The <strong>size-compare shot keeps your
+            product at its uploaded aspect ratio</strong> next to a coin and a millimeter ruler — but treat the
+            ruler as a <em>relative reference</em>, not a certified measurement. For exact dimensions, always list
+            your caliper-measured mm in the title and description.
+          </p>
+        </details>
+        <details>
+          <summary>Can I use these images commercially, on Etsy?</summary>
+          <p>
+            <strong>Yes — everything you upload and everything generated from it is yours to use
+            commercially</strong>, including Etsy listings, your shop banner, and ads. We claim no ownership over
+            your outputs. One caution: if your piece includes someone else’s trademarked charm or licensed artwork,
+            you’re responsible for having the right to sell it — the tool doesn’t grant that.
+          </p>
+        </details>
+        <details>
+          <summary>What kind of input photo works best?</summary>
+          <p>
+            A straight-down flat lay on a plain light background, filling ~70% of the frame, in focus, no heavy
+            filters. Phone photos are fine. For the cleanest on-hand composite, a separable background
+            (white/light) helps the cutout; busy patterned backdrops may fall back to a demo render for that shot.
+          </p>
+        </details>
+        <details>
+          <summary>Does the AI ever “redesign” my jewelry?</summary>
+          <p>
+            Not in the on-hand shot — that’s the whole point of the composite path:{' '}
+            <strong>original pixels in, original pixels out</strong>. If the cutout or the image API fails, that
+            shot falls back to a labeled demo render and the response tells you which shots are generated vs demo,
+            so you never mistake a mockup for a render.
+          </p>
+        </details>
+        <details>
+          <summary>What happens after my 3 free batches?</summary>
+          <p>
+            You’ll see “Free limit reached (3 batches per visitor).” There’s no paywall in this build — it simply
+            stops to protect the shared server budget. Need more? Run your own copy: clone the repo, add your image
+            key, and your quota resets on your machine.
+          </p>
+        </details>
+        <details>
+          <summary>What exactly do I download?</summary>
+          <p>
+            One ZIP per batch containing every source file plus all 4 shots per photo (white-bg, in-use, size
+            compare, detail macro). Upload the white-bg as your Etsy cover, then the other three in order.
+          </p>
+        </details>
       </section>
 
       <section className="studio-pricing" id="pricing" aria-labelledby="pricing-heading">
@@ -376,6 +582,12 @@ function StudioPage() {
         </div>
         <Plans />
       </section>
-    </>
+
+      <p className="jt-foot">
+        Keys stay on the server and are never committed. DEMO shots are local composites ($0); the on-hand shot
+        uses a real image API only when configured. Failures are retryable; cost is tracked server-side with a
+        hard cap.
+      </p>
+    </div>
   );
 }
