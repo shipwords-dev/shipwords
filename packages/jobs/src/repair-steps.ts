@@ -94,7 +94,7 @@ const NO_LIKENESS: Likeness = { missed: [], passed: [], swapped: [] };
 /**
  * Filled slots of a composed video that don't look enough like their photos (repair.likeness), each scored on the face in its spot over
  * its likeness shots, and against every other filled person's photo on the same face: a face clearly closer to someone else's photo
- * (by more than SWAP_MARGIN) is a swap.
+ * (by more than repair.swapMargin, default SWAP_MARGIN) is a swap.
  * Soft by design: a check error or a photo with no face counts as no miss, so this only ever adds repair passes, never fails or refunds.
  */
 async function unlike(
@@ -145,7 +145,7 @@ async function unlike(
         slots: asks.map(({ slot }) => slot),
         scores,
       });
-      return judgeLikeness(asks, scores);
+      return judgeLikeness(asks, scores, repair.swapMargin);
     })
     .catch((error: unknown) => {
       deps.log?.('likeness check errored', { jobId, part: partId, key, error: String(error) });

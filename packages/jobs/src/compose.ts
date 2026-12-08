@@ -4,7 +4,7 @@ import type { ObjectStore } from './store';
 // The actual ffmpeg runs in the compose service (packages/jobs/compose/); this side only reads files from the object store, hands
 // them to the service and stores the results.
 
-import type { CropBox, FacePoint } from './models';
+import { CONTAINER_LIMIT, type CropBox, type FacePoint } from './models';
 
 export interface ComposeSegment {
   /** R2 key. */
@@ -200,12 +200,7 @@ export function httpComposer(
       return similarity as number[];
     },
     async likeness(input) {
-      const form = new FormData();
-      form.set(
-        'people',
-        JSON.stringify(input.people.map(({ ranges, spots }) => ({ ranges, ...(spots ? { spots } : {}) }))),
-      );
-      form.set('video', await blobOf(bucket, input.key), 'video.mp4');
+      const video = await blobOf(bucket, input.key);
       // A photo can be listed several times (each likeness slot is also scored against the others' photos): fetch each once, in parallel.
       const blobs = new Map<string, Promise<Blob>>();
       const blobFor = (photo: { key: string } | { url: string }) => {
@@ -223,17 +218,30 @@ export function httpComposer(
         return blobs.get(id)!;
       };
       const photos = await Promise.all(input.people.map(({ photo }) => blobFor(photo)));
-      for (const [i, blob] of photos.entries()) form.set(`photo-${i}`, blob, 'photo');
-      const response = await call('/likeness', { method: 'POST', body: form });
-      if (!response.ok) throw new Error(`likeness failed: ${response.status} ${await response.text()}`);
-      const { similarity } = (await response.json()) as { similarity?: unknown };
-      if (
-        !Array.isArray(similarity) ||
-        similarity.length !== input.people.length ||
-        !similarity.every((value) => value === null || typeof value === 'number')
-      )
-        throw new Error('likeness returned no scores');
-      return similarity as (number | null)[];
+      // The container takes at most CONTAINER_LIMIT people a call: send them in batches, one after another, and join the scores in order.
+      const scores: (number | null)[] = [];
+      for (let start = 0; start < input.people.length; start += CONTAINER_LIMIT) {
+        const batch = input.people.slice(start, start + CONTAINER_LIMIT);
+        const form = new FormData();
+        form.set(
+          'people',
+          JSON.stringify(batch.map(({ ranges, spots }) => ({ ranges, ...(spots ? { spots } : {}) }))),
+        );
+        form.set('video', video, 'video.mp4');
+        for (const [i, blob] of photos.slice(start, start + batch.length).entries())
+          form.set(`photo-${i}`, blob, 'photo');
+        const response = await call('/likeness', { method: 'POST', body: form });
+        if (!response.ok) throw new Error(`likeness failed: ${response.status} ${await response.text()}`);
+        const { similarity } = (await response.json()) as { similarity?: unknown };
+        if (
+          !Array.isArray(similarity) ||
+          similarity.length !== batch.length ||
+          !similarity.every((value) => value === null || typeof value === 'number')
+        )
+          throw new Error('likeness returned no scores');
+        scores.push(...(similarity as (number | null)[]));
+      }
+      return scores;
     },
     async extract(input) {
       const form = new FormData();

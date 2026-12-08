@@ -249,11 +249,17 @@ export default serverModels(catalog, {
               ['keys', 'backLeft', 'backRight'],
             ],
             // Also repair a face unlike the photo, or clearly more like another customer in that seat (the engine takes the face by position; another
-            // photo must score 0.2 higher). Thresholds come from replaying 24 stored Kling outputs on 11-18: the right lead scores 0.44–0.74, a wrong
+            // photo must score swapMargin higher). Thresholds come from replaying 24 stored Kling outputs on 11-18: the right lead scores 0.44–0.74, a wrong
             // person ≤0.21, and the old 0.5 would have repaired about a third needlessly. Keys in the wide shots: the right person 0.61–0.78, a wrong
             // or unrecognizable one ≤0.29, 0.37 after a Pruna repair; only the two wide shots count, not the half face in the sax close-up's corner.
             // No threshold for back left (the same person scores 0.15–0.53 across jobs), the sax profile (0.11–0.55, overlapping wrong people) or that corner.
-            likeness: { lead: 0.4, keys: { min: 0.35, shots: [0, 3] } },
+            // Back right (added 12-07 after a complaint: a stranger at back right, another customer's face at the keyboard): across 19
+            // one-image-per-person jobs the right person scores 0.37–0.72, wrong ones 0.18 and 0.21, so 0.30. The sax is still unchecked: a
+            // right person under a hat brim scored 0.135, a stranger 0.178.
+            likeness: { lead: 0.4, keys: { min: 0.35, shots: [0, 3] }, backRight: 0.3 },
+            // A swap: another customer's photo beats the seat's own by more than this. Right people in the checked seats beat it by at most
+            // +0.007; the swapped keyboard seat of that complaint by +0.133. Down from the default 0.2.
+            swapMargin: 0.1,
             // Repair and the likeness check use the second prep image (front chest-up), not the two-panel image sent to Kling.
             photoView: 1,
           },

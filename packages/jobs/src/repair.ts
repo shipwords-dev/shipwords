@@ -336,11 +336,13 @@ export function likenessAsks(
 
 /**
  * Read likeness scores (one per photo of each ask, in order): a slot whose own score is under its threshold, or whose face another
- * person's photo matches by more than SWAP_MARGIN better, is missed; a slot with no score (no face in the photo or in its spot) is neither.
+ * person's photo matches by more than the swap margin better (repair.swapMargin, default SWAP_MARGIN), is missed; a slot with no score
+ * (no face in the photo or in its spot) is neither.
  */
 export function judgeLikeness(
   asks: readonly LikenessAsk[],
   scores: readonly (number | null)[],
+  margin: number = SWAP_MARGIN,
 ): { missed: string[]; passed: string[]; swapped: string[] } {
   const verdict = { missed: [] as string[], passed: [] as string[], swapped: [] as string[] };
   let at = 0;
@@ -350,7 +352,7 @@ export function judgeLikeness(
     at += photos.length;
     if (own == null) continue;
     // In thousandths: scores come rounded to 3 places, and 0.47 + 0.2 is 0.6699999999999999 in floating point.
-    if (others.some((score) => Math.round((score - own) * 1000) > Math.round(SWAP_MARGIN * 1000)))
+    if (others.some((score) => Math.round((score - own) * 1000) > Math.round(margin * 1000)))
       verdict.swapped.push(slot);
     if (own < min || verdict.swapped.includes(slot)) verdict.missed.push(slot);
     else verdict.passed.push(slot);

@@ -1833,6 +1833,35 @@ describe('effect compose', () => {
           expect(await loadJob(db, jobId)).toMatchObject({ status: 'succeeded' });
         });
 
+        it('a site with a lower swapMargin: a face a little closer to another photo is a swap, repaired', async () => {
+          const { jobId, adapter } = await repairJob();
+          const composer = new FakeComposer();
+          // +0.15 over solo's own photo: under the default SWAP_MARGIN (previous test), over this site's 0.1.
+          composer.likenessScores = [[0.6, 0.75, 0.1]];
+          const margined = defineModels([
+            {
+              ...repairModel,
+              effect: {
+                ...repairModel.effect!,
+                segments: [
+                  {
+                    ...band,
+                    repair: { ...repair, onMiss: 'deliver', likeness: { solo: 0.5 }, swapMargin: 0.1 },
+                  },
+                ],
+              },
+            },
+          ]);
+          await runGeneration(
+            { ...likenessDeps(adapter, composer), models: margined },
+            jobId,
+            durableSteps(),
+          );
+          expect(adapter.submits).toHaveLength(2);
+          expect(adapter.submits[1]!.input.prompt).toBe('replace solo');
+          expect(await loadJob(db, jobId)).toMatchObject({ status: 'succeeded' });
+        });
+
         it('the close-up is unlike its photo: one pass on its shot with its photo, delivered once it looks like them', async () => {
           const { userId, jobId, adapter } = await repairJob();
           const composer = new FakeComposer();
@@ -2033,7 +2062,7 @@ describe('effect compose', () => {
       // The limit is per shot: a pass re-renders one group of shots with the same people, so front may be in two groups of 3 and 2.
       expect(withExtra([['front', 'edge', 'solo'], ['front', 'extra'], []])).not.toThrow();
       expect(withExtra([['front', 'edge', 'solo', 'extra'], ['front'], []])).toThrow(/at most 3/);
-      // The container takes at most 10 points or people per call: likeness slots × segment slots, and all check points, are capped.
+      // The container takes at most 10 points or people per call: all check points are capped; likeness people go in batches.
       const withExtraRepair = (extra: object, faces?: object) => () =>
         defineModels([
           {
@@ -2060,8 +2089,15 @@ describe('effect compose', () => {
       // Likeness scores the face in each person's spot, so everyone in a likeness shot needs a check point in that shot's group.
       const spotted = { front: [0.5, 0.5], edge: [0.1, 0.1], solo: [0.9, 0.1], extra: [0.5, 0.4, 3] };
       expect(withExtraRepair({ likeness: { front: 0.5, edge: 0.5 } }, spotted)).not.toThrow();
-      expect(withExtraRepair({ likeness: { front: 0.5, edge: 0.5, solo: 0.5 } }, spotted)).toThrow(
-        /at most 10/,
+      expect(withExtraRepair({ likeness: { front: 0.5, edge: 0.5, solo: 0.5 } }, spotted)).not.toThrow();
+      // swapMargin: only with likeness, strictly between 0 and 1, in thousandths (the scores' precision).
+      expect(withExtraRepair({ likeness: { front: 0.5 }, swapMargin: 0.1 }, spotted)).not.toThrow();
+      expect(withExtraRepair({ swapMargin: 0.1 }, spotted)).toThrow(/swapMargin needs likeness/);
+      expect(withExtraRepair({ likeness: { front: 0.5 }, swapMargin: 0 }, spotted)).toThrow(/swapMargin/);
+      expect(withExtraRepair({ likeness: { front: 0.5 }, swapMargin: 1 }, spotted)).toThrow(/swapMargin/);
+      expect(withExtraRepair({ likeness: { front: 0.5 }, swapMargin: 0.133 }, spotted)).not.toThrow();
+      expect(withExtraRepair({ likeness: { front: 0.5 }, swapMargin: 0.1329 }, spotted)).toThrow(
+        /thousandths/,
       );
       expect(withExtraRepair({ likeness: { front: 0.5 } })).toThrow(
         /shot 0 needs check.faces points for solo/,

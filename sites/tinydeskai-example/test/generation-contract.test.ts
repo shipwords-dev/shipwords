@@ -184,10 +184,12 @@ describe('planner and request builder (static, every seat combination)', () => {
     expect(() => yir.validate(input)).not.toThrow();
   });
 
-  it('likeness: lead and wide-shot keys, scored on the face in their spot; pets skipped; within the compose service limit', () => {
+  it('likeness: lead, wide-shot keys and back right, scored on the face in their spot; pets skipped', () => {
     const fps = model.effect!.compose!.fps;
     // Thresholds from replaying stored outputs on 11-18: lead 0.40; keys 0.35 in the two wide shots only, not the sax close-up's corner.
-    expect(repair.likeness).toEqual({ lead: 0.4, keys: { min: 0.35, shots: [0, 3] } });
+    // Back right 0.30 and the 0.10 swap margin from the 12-07 replay (a complaint with three seats wrong).
+    expect(repair.likeness).toEqual({ lead: 0.4, keys: { min: 0.35, shots: [0, 3] }, backRight: 0.3 });
+    expect(repair.swapMargin).toBe(0.1);
     const wide = [
       [0.395, 0.496],
       [0.073, 0.204],
@@ -210,14 +212,14 @@ describe('planner and request builder (static, every seat combination)', () => {
         expect(
           asks.map(({ slot }) => slot),
           label,
-        ).toEqual(['lead', 'keys'].filter((seat) => people.includes(seat as Seat)));
+        ).toEqual(['lead', 'keys', 'backRight'].filter((seat) => people.includes(seat as Seat)));
         for (const ask of asks) {
           expect(ask.photos).toEqual([ask.slot, ...people.filter((seat) => seat !== ask.slot)]);
           if (ask.slot === 'lead') {
             expect(ask.min).toBe(0.4);
             expect(ask.ranges).toEqual([[128 / fps, 279 / fps]]);
             expect(ask.spots).toEqual([[[0.793, 0.323]]]);
-          } else {
+          } else if (ask.slot === 'keys') {
             // One range for each wide shot, both with the three people's spots, keys first; the sax close-up (frames 279–360) does not count.
             expect(ask.min).toBe(0.35);
             expect(ask.ranges).toEqual([
@@ -225,19 +227,42 @@ describe('planner and request builder (static, every seat combination)', () => {
               [360 / fps, 425 / fps],
             ]);
             expect(ask.spots).toEqual([wide, wide]);
+          } else {
+            // Back right is only in the two wide shots, its own spot first.
+            const right = [wide[2], wide[0], wide[1]];
+            expect(ask.min).toBe(0.3);
+            expect(ask.ranges).toEqual([
+              [0, 128 / fps],
+              [360 / fps, 425 / fps],
+            ]);
+            expect(ask.spots).toEqual([right, right]);
           }
         }
-        // The compose service takes at most 10 photos per call.
-        expect(asks.reduce((sum, ask) => sum + ask.photos.length, 0)).toBeLessThanOrEqual(10);
+        // At most 3 × 5 = 15 photos: the compose service takes 10 a call and the client sends them in batches (shipwords compose-http tests).
+        expect(asks.reduce((sum, ask) => sum + ask.photos.length, 0)).toBeLessThanOrEqual(15);
         checked++;
       }
     }
     expect(checked).toBe(31 + 80);
-    // Keys scoring 0.24 on a stored Kling output is repaired; 0.37 after repair passes; a seat counts as swapped with someone else only when another photo scores over 0.2 higher.
+    // Keys scoring 0.24 on a stored Kling output is repaired; 0.37 after repair passes. Photo order: the seat's own, then the other four
+    // in lead, sax, keys, backLeft, backRight order.
     const asks = likenessAsks(segment as never, fps, [...SEATS], {});
-    const scores = (lead: number, keys: number) => [lead, 0.1, 0.1, 0.1, 0.1, keys, 0.1, 0.1, 0.1, 0.1];
-    expect(judgeLikeness(asks, scores(0.62, 0.24)).missed).toEqual(['keys']);
-    expect(judgeLikeness(asks, scores(0.44, 0.37)).missed).toEqual([]);
+    const margin = repair.swapMargin;
+    const scores = (lead: number, keys: number, backRight = 0.6, keysLikeBackRight = 0.1) => [
+      ...[lead, 0.1, 0.1, 0.1, 0.1],
+      ...[keys, 0.1, 0.1, 0.1, keysLikeBackRight],
+      ...[backRight, 0.1, 0.1, 0.1, 0.1],
+    ];
+    expect(judgeLikeness(asks, scores(0.62, 0.24), margin).missed).toEqual(['keys']);
+    expect(judgeLikeness(asks, scores(0.44, 0.37), margin).missed).toEqual([]);
+    // The 12-07 complaint: a stranger at back right (0.182); the keyboard seat 0.447 to its own photo, 0.580 to back right's (+0.133, a swap).
+    expect(judgeLikeness(asks, scores(0.6, 0.447, 0.182, 0.58), margin)).toEqual({
+      missed: ['keys', 'backRight'],
+      passed: ['lead'],
+      swapped: ['keys'],
+    });
+    // Right people beat their own photo by at most +0.007 (keys): no swap; the lowest right back right (0.372) passes.
+    expect(judgeLikeness(asks, scores(0.6, 0.6, 0.372, 0.607), margin).missed).toEqual([]);
   });
 });
 
@@ -313,7 +338,7 @@ class FakeComposer implements Composer {
   readonly likenessInputs: LikenessInput[] = [];
   constructor(
     private readonly missed: Seat[][] = [[]],
-    private readonly likeness: Partial<Record<Seat, number>> = {},
+    private readonly own: Partial<Record<Seat, number>> = {},
   ) {}
   async splitSheet(): Promise<ArrayBuffer[]> {
     throw new Error('no prep sheets on this site');
@@ -330,15 +355,16 @@ class FakeComposer implements Composer {
   async likeness(input: LikenessInput) {
     this.calls.push('likeness');
     this.likenessInputs.push(input);
-    // Own photo first in each ask (likenessAsks), the others after it: a new group starts where the ranges change.
+    // Own photo first in each ask (likenessAsks), the others after it: a new group starts where the ranges or spots change (keys and
+    // backRight share their ranges, but each lists its own spot first).
     let previous = '';
     let seat = 0;
     const order = likenessOrder(input);
     return input.people.map((person) => {
-      const ranges = JSON.stringify(person.ranges);
+      const ranges = JSON.stringify([person.ranges, person.spots ?? null]);
       const own = ranges !== previous;
       previous = ranges;
-      if (own) return this.likeness[order[seat++]!] ?? null;
+      if (own) return this.own[order[seat++]!] ?? null;
       return 0.1;
     });
   }
@@ -351,7 +377,7 @@ class FakeComposer implements Composer {
     return { song: new Uint8Array([4]).buffer, silent: new Uint8Array([5]).buffer };
   }
 }
-/** Seats of the likeness asks in call order: lead before keys, as likenessAsks lists them. */
+/** Seats of the likeness asks in call order: lead, keys, backRight, as likenessAsks lists them. */
 let likenessOrder: (input: LikenessInput) => Seat[] = () => [];
 
 const steps: StepRunner = { do: (_name, fn) => fn({ attempt: 1 }), sleep: async () => {} };
@@ -391,7 +417,8 @@ async function order(chosen: readonly Seat[], composer: FakeComposer, pet?: Seat
   const upstream = new CheckedUpstream();
   const described: string[] = [];
   const asked: { instruction: string; model?: string }[] = [];
-  likenessOrder = () => (['lead', 'keys'] as Seat[]).filter((seat) => chosen.includes(seat) && seat !== pet);
+  likenessOrder = () =>
+    (['lead', 'keys', 'backRight'] as Seat[]).filter((seat) => chosen.includes(seat) && seat !== pet);
   await runGeneration(
     {
       db,
@@ -487,7 +514,12 @@ describe('generation contract: site config → real order handler and runner →
           await store.head(`jobs/${jobId}/kept/${photo.slice('/files/'.length)}`),
           `${label}: kept`,
         ).toBeTruthy();
-      // One swap check, a likeness check when the lead or keys is filled, one stitch; no repair.
+      // One swap check, a likeness check when the lead, keys or back right is filled, one stitch; no repair. (A likeness call that
+      // throws counts as no miss, so assert it really ran: until 2026-12-07 a field of this fake shadowed its likeness method.)
+      expect(
+        composer.calls.filter((c) => c === 'likeness'),
+        label,
+      ).toHaveLength(chosen.some((seat) => ['lead', 'keys', 'backRight'].includes(seat)) ? 1 : 0);
       expect(
         composer.calls.filter((c) => c === 'compose'),
         label,
@@ -526,6 +558,29 @@ describe('generation contract: site config → real order handler and runner →
     expect(Object.keys(photos)).toHaveLength(5);
     expect(composer.calls).toContain('extract');
     expect(composer.calls).toContain('patch');
+    const sent = upstream.submits.map((s) => s.input);
+    expect(sent.reduce((sum, s) => sum + cents(s.maxCost), 0)).toBeLessThanOrEqual(cents(model.maxCost));
+  });
+
+  it('a back right that is a stranger: repaired on the wide shots with their chest-up portrait, then delivered', async () => {
+    // Every original face is gone, the lead and keys look like their photos, back right doesn't (0.18, under 0.30).
+    const composer = new FakeComposer([[]], { lead: 0.6, keys: 0.6, backRight: 0.18 });
+    const { upstream, row } = await order([...SEATS], composer);
+    expect(row.status).toBe('succeeded');
+    const passes = upstream.submits
+      .map((s) => s.input)
+      .filter((s) => s.upstreamModel === 'pruna/p-video-replace');
+    // The fake keeps scoring 0.18, so every round goes to back right, then the best version is delivered.
+    expect(passes).toHaveLength(repair.rounds);
+    for (const pass of passes) {
+      expect(pass.prompt).toMatch(
+        /^Replace the backing singer standing at the back right with the person from reference image 1\./,
+      );
+      // backRight is the fifth seat: its chest-up portrait is prep task 10.
+      expect(pass.references[1]!.url).toBe('https://cdn.example/up_10.png');
+    }
+    // 15 people per likeness check (3 seats × 5 photos), each seat's own photo first.
+    expect(composer.likenessInputs[0]!.people).toHaveLength(15);
     const sent = upstream.submits.map((s) => s.input);
     expect(sent.reduce((sum, s) => sum + cents(s.maxCost), 0)).toBeLessThanOrEqual(cents(model.maxCost));
   });

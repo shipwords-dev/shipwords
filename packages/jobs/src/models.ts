@@ -195,12 +195,18 @@ export interface EffectRepair {
    * video; `{ min, shots }` scores only those shots (e.g. not another shot's corner where only half the face shows). The face is the one in
    * the slot's spot (its check.faces point in that shot's group; every person in those shots needs one), so in a group shot someone else's
    * face never counts. The same face is scored against the other filled people's photos: one that beats the slot's own by more than
-   * SWAP_MARGIN means the wrong person sits there. A filled slot below the threshold or swapped is repaired like a missed swap and counts
+   * swapMargin means the wrong person sits there. A filled slot below the threshold or swapped is repaired like a missed swap and counts
    * as missed when picking the best version. Pet slots are skipped (SFace is a human face model). Needs onMiss 'deliver': a person who
    * doesn't look enough like their photo is never a reason to refund. Small or profile faces score low even when right: only set it where
    * stored renders show a gap between right and wrong people.
    */
   likeness?: Readonly<Record<string, number | LikenessRule>>;
+  /**
+   * How much better (cosine, 0–1) another filled person's photo must match a likeness slot's face than the slot's own photo before the
+   * slot counts as swapped, at most 3 decimal places; default SWAP_MARGIN (0.2). Two customers can look alike, so lower it only where stored renders show right
+   * people never matching someone else's photo better (TinyDeskAI: at most +0.007 in its checked seats, a swapped seat +0.133).
+   */
+  swapMargin?: number;
   /**
    * Prep view (1–3) to use as each slot's photo in repair passes and the likeness check, instead of the image the segment sent. For a segment
    * that sends a composite per person (a two-panel image: face and outfit), point this at a plain face view, so the replace model and the
@@ -231,8 +237,11 @@ export interface LikenessRule {
   shots: readonly number[];
 }
 
-/** Most face points (check) or people (likeness) the compose container takes in one call (compose.mjs parsePoints, server.mjs). */
-const CONTAINER_LIMIT = 10;
+/**
+ * Most face points (check) or people (likeness) the compose container takes in one call (compose.mjs parsePoints, server.mjs). The compose
+ * client sends likeness people in batches of this size; check points go in one call.
+ */
+export const CONTAINER_LIMIT = 10;
 
 /** Shot index of a time (seconds) on the segment's timeline, given its cuts. */
 export function shotAt(cuts: readonly number[], seconds: number): number {
@@ -667,9 +676,14 @@ function validateRepair(modelId: string, effect: EffectSpec, segment: EffectSegm
     )
       throw new Error(`${where}.crops must map this segment's slots to boxes inside the frame`);
   }
-  // One likeness call scores each likeness slot against every filled slot's photo; the compose container takes at most CONTAINER_LIMIT.
-  if (Object.keys(repair.likeness ?? {}).length * segment.slots.length > CONTAINER_LIMIT)
-    throw new Error(`${where}.likeness: slots × segment slots must be at most ${CONTAINER_LIMIT}`);
+  if (
+    repair.swapMargin !== undefined &&
+    (!repair.likeness ||
+      !(repair.swapMargin > 0 && repair.swapMargin < 1) ||
+      // judgeLikeness compares in thousandths (scores come rounded to 3 places): a finer margin would be rounded away.
+      Math.abs(repair.swapMargin * 1000 - Math.round(repair.swapMargin * 1000)) > 1e-9)
+  )
+    throw new Error(`${where}.swapMargin needs likeness and must be between 0 and 1, in thousandths`);
   if (
     repair.photoView !== undefined &&
     (!Number.isInteger(repair.photoView) ||

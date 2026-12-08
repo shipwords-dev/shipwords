@@ -41,6 +41,67 @@ describe('compose over HTTP', () => {
     });
   });
 
+  it('sends likeness people in batches of the container limit and joins the scores in order', async () => {
+    const store = memoryStore();
+    await store.put('jobs/j3/out.mp4', 'video');
+    for (const i of [0, 1, 2]) await store.put(`p${i}.png`, `photo${i}`);
+    const batches: { people: { ranges: unknown; spots?: unknown }[]; photos: string[]; video: string }[] = [];
+    const fetcher = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const form = init!.body as FormData;
+      const people = JSON.parse(form.get('people') as string) as { ranges: [number, number][] }[];
+      const photos = await Promise.all(people.map((_, i) => (form.get(`photo-${i}`) as Blob).text()));
+      batches.push({ people, photos, video: await (form.get('video') as Blob).text() });
+      // Each person's score is the start of its first range, so the join order shows; one photo shows no face.
+      return Response.json({
+        similarity: people.map(({ ranges }) => (ranges[0]![0] === 13 ? null : ranges[0]![0])),
+      });
+    }) as typeof fetch;
+    // 15 people (3 likeness slots × 5 filled photos, as TinyDeskAI): two calls of 10 and 5.
+    const people = Array.from({ length: 15 }, (_, i) => ({
+      photo: { key: `p${i % 3}.png` },
+      ranges: [[i, i + 1]] as [number, number][],
+      ...(i === 0 ? { spots: [[[0.5, 0.5]]] as [number, number][][] } : {}),
+    }));
+    const scores = await httpComposer('http://c', store, fetcher).likeness({
+      jobId: 'j3',
+      key: 'jobs/j3/out.mp4',
+      people,
+    });
+    expect(batches.map((batch) => batch.people.length)).toEqual([10, 5]);
+    expect(batches.every((batch) => batch.video === 'video')).toBe(true);
+    expect(batches[0]!.people[0]).toEqual({ ranges: [[0, 1]], spots: [[[0.5, 0.5]]] });
+    expect(batches[1]!.people[0]).toEqual({ ranges: [[10, 11]] });
+    expect(batches[1]!.photos).toEqual(['photo1', 'photo2', 'photo0', 'photo1', 'photo2']);
+    expect(scores).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, null, 14]);
+  });
+
+  it('fails a likeness check when any batch fails or returns the wrong number of scores', async () => {
+    const store = memoryStore();
+    await store.put('v.mp4', 'v');
+    await store.put('p.png', 'p');
+    const people = Array.from({ length: 11 }, () => ({
+      photo: { key: 'p.png' },
+      ranges: [[0, 1]] as [number, number][],
+    }));
+    let call = 0;
+    const second = (status: number, scores: number) =>
+      (async () => {
+        call += 1;
+        return call === 1
+          ? Response.json({ similarity: Array(10).fill(0.5) })
+          : status === 200
+            ? Response.json({ similarity: Array(scores).fill(0.5) })
+            : new Response('busy', { status });
+      }) as unknown as typeof fetch;
+    await expect(
+      httpComposer('http://c', store, second(503, 0)).likeness({ jobId: 'j', key: 'v.mp4', people }),
+    ).rejects.toThrow(/likeness failed: 503 busy/);
+    call = 0;
+    await expect(
+      httpComposer('http://c', store, second(200, 2)).likeness({ jobId: 'j', key: 'v.mp4', people }),
+    ).rejects.toThrow(/no scores/);
+  });
+
   it('fails on a missing input or an error from the service', async () => {
     const store = memoryStore();
     const ok = (async () => new Response('x')) as unknown as typeof fetch;
