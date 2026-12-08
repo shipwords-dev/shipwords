@@ -679,8 +679,9 @@ function validateRepair(modelId: string, effect: EffectSpec, segment: EffectSegm
   if (
     repair.swapMargin !== undefined &&
     (!repair.likeness ||
-      !(repair.swapMargin > 0 && repair.swapMargin < 1) ||
-      // judgeLikeness compares in thousandths (scores come rounded to 3 places): a finer margin would be rounded away.
+      // judgeLikeness compares in thousandths (scores come rounded to 3 places): a finer margin would be rounded away, and one a hair
+      // from 0 or 1 would be rounded onto it.
+      !(Math.round(repair.swapMargin * 1000) >= 1 && Math.round(repair.swapMargin * 1000) <= 999) ||
       Math.abs(repair.swapMargin * 1000 - Math.round(repair.swapMargin * 1000)) > 1e-9)
   )
     throw new Error(`${where}.swapMargin needs likeness and must be between 0 and 1, in thousandths`);

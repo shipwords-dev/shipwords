@@ -2099,6 +2099,12 @@ describe('effect compose', () => {
       expect(withExtraRepair({ likeness: { front: 0.5 }, swapMargin: 0.1329 }, spotted)).toThrow(
         /thousandths/,
       );
+      expect(withExtraRepair({ likeness: { front: 0.5 }, swapMargin: 1e-13 }, spotted)).toThrow(
+        /thousandths/,
+      );
+      expect(withExtraRepair({ likeness: { front: 0.5 }, swapMargin: 0.9999999999999 }, spotted)).toThrow(
+        /thousandths/,
+      );
       expect(withExtraRepair({ likeness: { front: 0.5 } })).toThrow(
         /shot 0 needs check.faces points for solo/,
       );
