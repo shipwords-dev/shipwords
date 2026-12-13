@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
-import { canSendMail, mailerFromEnv, sequenzyMailer } from './mailer';
+import { describe, it } from 'vitest';
+import { canSendMail, mailerFromEnv, sequenzyMailer } from '../src/email/mailer';
 
 describe('sequenzyMailer', () => {
   it('posts transactional HTML payload to Sequenzy API', async () => {
