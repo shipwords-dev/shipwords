@@ -27,7 +27,8 @@ describe('sequenzyMailer', () => {
 
     assert.equal(capturedUrl, 'https://api.sequenzy.com/api/v1/transactional/send');
     assert.equal(capturedInit?.method, 'POST');
-    assert.equal((capturedInit?.headers as Record<string, string>).authorization, 'Bearer sq_test_key');
+    const headers = capturedInit?.headers as Record<string, string> | undefined;
+    assert.equal(headers?.authorization, 'Bearer sq_test_key');
     assert.deepEqual(JSON.parse(String(capturedInit?.body)), {
       to: 'user@example.com',
       from: 'Shipwords <noreply@example.com>',
@@ -51,6 +52,7 @@ describe('sequenzyMailer', () => {
           from: { email: 'noreply@example.com' },
           subject: 'Fail',
           text: 'Fail',
+          html: '<p>Fail</p>',
         }),
       (err: unknown) => {
         const msg = err instanceof Error ? err.message : String(err);
@@ -61,6 +63,9 @@ describe('sequenzyMailer', () => {
     );
 
     assert.equal(canSendMail({ SEQUENZY_API_KEY: 'sq_k' }), true);
-    assert.equal(typeof mailerFromEnv({ EMAIL_PROVIDER: 'sequenzy', SEQUENZY_API_KEY: 'sq_k' }).send, 'function');
+    assert.equal(
+      typeof mailerFromEnv({ EMAIL_PROVIDER: 'sequenzy', SEQUENZY_API_KEY: 'sq_k' }).send,
+      'function',
+    );
   });
 });
