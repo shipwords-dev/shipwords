@@ -1033,6 +1033,273 @@ describe('effect compose', () => {
     });
     const bytesOf = async (key: string) => new Uint8Array(await (await bucket.get(key))!.arrayBuffer());
 
+    describe('isolated repair attempts', () => {
+      const failure: PollResult = {
+        state: 'failed',
+        code: 'YIR_EXECUTION_FAILED',
+        message: 'provider failed',
+      };
+      const missed = [0.8, 0.9, 0.1];
+      const front = [0.8, 0.1, 0.1];
+      const clean = [0.1, 0.1, 0.1];
+      async function isolatedJob(likeness?: Record<string, number>) {
+        const { jobId, userId, adapter } = await repairJob();
+        const composer = new FakeComposer();
+        const isolated = {
+          ...repair,
+          crops: undefined,
+          onMiss: 'deliver' as const,
+          isolateFailures: true,
+          likeness,
+        };
+        const config = defineModels([
+          {
+            ...repairModel,
+            effect: { ...repairModel.effect!, segments: [{ ...band, repair: isolated }] },
+          },
+        ]);
+        const run = { ...repairDeps(adapter, composer), models: config };
+        const id = (i: number) => `up_${jobId}:band:repair:${i}`;
+        const prompts = () => adapter.submits.slice(1).map((call) => call.input.prompt);
+        return { jobId, userId, adapter, composer, run, id, prompts };
+      }
+
+      it('recovers a settled zero failure once, after other targets, with a fresh ID and the checked source on replay', async () => {
+        const { jobId, userId, adapter, composer, run, id, prompts } = await isolatedJob();
+        adapter.polls.set(id(0), [failure, failure]);
+        const cost = vi.fn(async (key: string) => ({ settled: true, usd: key === id(0) ? '0.000' : '0.10' }));
+        Object.assign(adapter, { cost });
+        composer.scores = [missed, front, clean];
+        const cache = new Map<string, unknown>();
+        const worker = durableSteps(cache);
+        await runGeneration(run, jobId, worker);
+        const checked = `jobs/${jobId}/repair-band-1-song.mp4`;
+        expect(composer.extracts.map((e) => e.key)).toEqual([
+          `jobs/${jobId}/1.mp4`,
+          `jobs/${jobId}/1.mp4`,
+          checked,
+        ]);
+        expect(prompts()).toEqual(['replace front', 'replace edge', 'replace front']);
+        expect(adapter.submits.slice(1).map((call) => call.input.parameters.seed)).toEqual([1, 2, 3]);
+        expect(await loadJob(db, jobId)).toMatchObject({
+          status: 'succeeded',
+          errorMessage: null,
+          upstreamJobId: [`up_${jobId}`, id(0), id(1), id(2)].join(','),
+        });
+        expect(Number((await loadJob(db, jobId))!.upstreamCostUsd)).toBeCloseTo(0.3);
+        expect(await bytesOf(`jobs/${jobId}/1.mp4`)).toEqual(new Uint8Array([11]));
+        const reads = cost.mock.calls.length;
+        await runGeneration(run, jobId, worker);
+        expect(cost).toHaveBeenCalledTimes(reads);
+        expect(prompts()).toHaveLength(3);
+        expect((await getBalance(db, userId)).available).toBe(40);
+      });
+
+      it.each([
+        'billed',
+        'pending',
+        'no API',
+        'query error',
+        'changed status',
+        'bad amount',
+        'input rejected',
+      ])('does not resubmit after %s, still fixes another person and keeps the charge', async (reason) => {
+        const { jobId, userId, adapter, composer, run, id, prompts } = await isolatedJob();
+        const first = reason === 'input rejected' ? { ...failure, code: 'YIR_INPUT_REJECTED' } : failure;
+        adapter.polls.set(id(0), [first, reason === 'changed status' ? succeeded('late') : failure]);
+        let lookup = true;
+        if (reason !== 'no API')
+          Object.assign(adapter, {
+            cost: async (key: string) => {
+              if (key !== id(0) || !lookup) return { settled: true, usd: '0.20' };
+              lookup = false;
+              if (reason === 'query error') throw new Error('unavailable');
+              return {
+                settled: reason !== 'pending',
+                usd: reason === 'billed' ? '0.01' : reason === 'bad amount' ? '' : '0',
+              };
+            },
+          });
+        composer.scores = [missed, front];
+        await runGeneration(run, jobId, durableSteps());
+        expect(prompts()).toEqual(['replace front', 'replace edge']);
+        expect((await loadJob(db, jobId))!.errorMessage).toContain('delivered with front');
+        expect((await getBalance(db, userId)).available).toBe(40);
+        expect(await bytesOf(`jobs/${jobId}/2.mp4`)).toEqual(new Uint8Array([20]));
+      });
+
+      it('reserves the rejected submit position without polling, billing or cancelling the placeholder', async () => {
+        const { jobId, adapter, composer, run, id, prompts } = await isolatedJob();
+        const cost = vi.fn(async (_key: string) => ({ settled: true, usd: '0.10' }));
+        Object.assign(adapter, { cost });
+        const poll = vi.spyOn(adapter, 'poll');
+        adapter.submitErrors = [null, new UpstreamError('YIR_INPUT_REJECTED', 'photo', false)];
+        composer.scores = [missed, front];
+        await runGeneration(run, jobId, durableSteps());
+        expect(prompts()).toEqual(['replace edge']);
+        const real = [`up_${jobId}`, id(1)];
+        expect(poll.mock.calls.map(([key]) => key)).toEqual(real);
+        expect(cost.mock.calls.map(([key]) => key)).toEqual(real);
+        expect(adapter.cancelled).toEqual(real);
+        expect((await loadJob(db, jobId))!.upstreamJobId).toBe(
+          `${real[0]},skipped:YIR_INPUT_REJECTED,${id(1)}`,
+        );
+      });
+
+      it('stops after two misses on a target and never propagates a regression', async () => {
+        const { jobId, adapter, composer, run, prompts } = await isolatedJob();
+        composer.scores = [front, [0.1, 0.9, 0.2], front, clean];
+        await runGeneration(run, jobId, durableSteps());
+        expect(prompts()).toEqual(['replace front', 'replace front']);
+        expect(adapter.submits[2]!.input.parameters.seed).toBe(2);
+        expect(composer.extracts.every((e) => e.key === `jobs/${jobId}/1.mp4`)).toBe(true);
+        expect(await bytesOf(`jobs/${jobId}/1.mp4`)).toEqual(new Uint8Array([1]));
+      });
+
+      it.each([0.34, null])('keeps a previously passed neighbor if its new likeness is %s', async (score) => {
+        const { jobId, composer, run, prompts } = await isolatedJob({ front: 0.35 });
+        composer.scores = [[0.1, 0.9, 0.1], clean, clean];
+        composer.likenessScores = [
+          [0.533, 0.1, 0.1],
+          [score, 0.1, 0.1],
+          [0.53, 0.1, 0.1],
+        ];
+        await runGeneration(run, jobId, durableSteps());
+        expect(prompts()).toEqual(['replace edge', 'replace edge']);
+        expect(composer.extracts.map((e) => e.key)).toEqual(Array(2).fill(`jobs/${jobId}/1.mp4`));
+        expect((await loadJob(db, jobId))!.errorMessage).toBeNull();
+      });
+
+      it('stops on a shared parameter fault and never spends on another attempt', async () => {
+        const { jobId, adapter, composer, run } = await isolatedJob();
+        adapter.submitErrors = [null, new UpstreamError('invalid_parameter', 'duration', false)];
+        composer.scores = [missed];
+        await runGeneration(run, jobId, durableSteps());
+        expect(composer.extracts).toHaveLength(1);
+        expect((await loadJob(db, jobId))!.errorMessage).toContain('invalid_parameter');
+      });
+
+      it.each(['free-failure', 'rejected submit'])(
+        'resumes after losing the worker at %s without a duplicate bid',
+        async (stage) => {
+          const { jobId, userId, adapter, composer, run, id, prompts } = await isolatedJob();
+          const cache = new Map<string, unknown>();
+          const normal = durableSteps(cache);
+          const failFree = stage === 'free-failure';
+          if (failFree) adapter.polls.set(id(0), [failure, failure]);
+          else adapter.submitErrors = [null, new UpstreamError('YIR_CONTENT_REJECTED', 'rejected', false)];
+          const poll = vi.spyOn(adapter, 'poll');
+          Object.assign(adapter, { cost: async () => ({ settled: true, usd: '0.00' }) });
+          composer.scores = [missed, front, clean];
+          let lost = false;
+          const interrupted: StepRunner = {
+            ...normal,
+            async do(name, fn) {
+              if (lost) throw new Error('lease lost');
+              // The rejected submit's ledger write survives a crash before its step is cached.
+              if (!failFree && name === 'repair:band:0:submit') {
+                await fn();
+                lost = true;
+                throw new Error('lease lost');
+              }
+              const value = await normal.do(name, fn);
+              if (failFree && name === 'repair:band:0:free-failure') {
+                lost = true;
+                throw new Error('lease lost');
+              }
+              return value;
+            },
+          };
+          await expect(runGeneration(run, jobId, interrupted)).rejects.toThrow('lease lost');
+          expect((await loadJob(db, jobId))!.status).toBe('submitted');
+          await runGeneration(run, jobId, normal);
+          expect(prompts()).toEqual(
+            failFree ? ['replace front', 'replace edge', 'replace front'] : ['replace edge'],
+          );
+          expect(poll.mock.calls.filter(([key]) => key === id(0))).toHaveLength(failFree ? 2 : 0);
+          expect(poll.mock.calls.every(([key]) => !key.startsWith('skipped:'))).toBe(true);
+          expect((await loadJob(db, jobId))!.status).toBe('succeeded');
+          expect((await getBalance(db, userId)).available).toBe(40);
+        },
+      );
+
+      it('does not spend the remaining round after a second free failure on one target', async () => {
+        const { jobId, adapter, composer, run, id, prompts } = await isolatedJob();
+        for (const i of [0, 1]) adapter.polls.set(id(i), [failure, failure]);
+        Object.assign(adapter, { cost: async () => ({ settled: true, usd: '0.00' }) });
+        composer.scores = [front];
+        await runGeneration(run, jobId, durableSteps());
+        expect(prompts()).toEqual(['replace front', 'replace front']);
+        expect((await loadJob(db, jobId))!.errorMessage).toContain('YIR_EXECUTION_FAILED');
+      });
+
+      it('does not start a fresh retry when the deadline expires during confirmation', async () => {
+        const { jobId, adapter, composer, run, id, prompts } = await isolatedJob();
+        adapter.polls.set(id(0), [failure, failure]);
+        const late = Date.now() + 7200000;
+        Object.assign(adapter, {
+          cost: async () => {
+            vi.spyOn(Date, 'now').mockReturnValue(late);
+            return { settled: true, usd: '0.00' };
+          },
+        });
+        composer.scores = [front];
+        try {
+          await runGeneration(run, jobId, durableSteps());
+          expect(prompts()).toEqual(['replace front']);
+          expect((await loadJob(db, jobId))!.errorMessage).toContain('timed out');
+        } finally {
+          vi.restoreAllMocks();
+        }
+      });
+
+      it('rejects an unusable file origin before spending on the first upstream job', async () => {
+        const { jobId, userId, adapter, run } = await isolatedJob();
+        await runGeneration({ ...run, fileUrl: () => 'not-a-url' }, jobId, durableSteps());
+        expect(adapter.submits).toHaveLength(0);
+        expect(await loadJob(db, jobId)).toMatchObject({
+          status: 'failed',
+          errorCode: 'invalid_repair_reference',
+        });
+        expect((await getBalance(db, userId)).available).toBe(50);
+      });
+
+      it('never submits a stand-in reference that survives until a later round', async () => {
+        const { jobId, composer, run, prompts } = await isolatedJob();
+        composer.scores = [missed, front];
+        await runGeneration(
+          {
+            ...run,
+            fileUrl: (key) =>
+              key.endsWith('repair-band-1.mp4') ? 'https://preflight.invalid/repair.mp4' : fileUrl(key),
+          },
+          jobId,
+          durableSteps(),
+        );
+        expect(prompts()).toEqual(['replace front']);
+        expect((await loadJob(db, jobId))!.errorMessage).toContain('invalid_repair_reference');
+      });
+
+      it('does not upgrade a cached load to the new retry policy', async () => {
+        const { jobId, adapter, composer, run, id, prompts } = await isolatedJob();
+        const step = durableSteps();
+        adapter.polls.set(id(0), [failure, failure]);
+        Object.assign(adapter, { cost: async () => ({ settled: true, usd: '0.000' }) });
+        composer.scores = [missed];
+        await runGeneration(run, jobId, {
+          ...step,
+          async do(name, fn) {
+            const value = await step.do(name, fn);
+            if (name === 'load')
+              delete (value as { checks: { band: { isolateFailures?: boolean } } }).checks.band
+                .isolateFailures;
+            return value;
+          },
+        });
+        expect(prompts()).toEqual(['replace front']);
+      });
+    });
+
     describe('photoView: repair and likeness use a face view while the segment sends a composite', () => {
       // solo is prepped into a two-panel composite (main view, sent to the video model) and a plain face (view 1).
       const viewModel: ModelDefinition = {

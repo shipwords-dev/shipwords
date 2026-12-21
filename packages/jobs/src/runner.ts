@@ -26,7 +26,7 @@ import {
   prepViews,
 } from './models';
 import { composeOutputs, storeOutputs } from './outputs';
-import { checkPoints, checkWindows, judgeCheck } from './repair';
+import { checkPoints, checkWindows, judgeCheck, repairInput, resolvedRepairUrl, shotGroups } from './repair';
 import { type RepairContext, repairOutputs, type SegmentCheck } from './repair-steps';
 import type { JobRow } from './schema';
 import type { ObjectStore } from './store';
@@ -226,6 +226,7 @@ async function runSteps(deps: RunnerDeps, jobId: string, step: StepRunner): Prom
               original: segment.check!.original,
               faces: segment.check!.faces,
               ...(segment.repair ? { repair: true } : {}),
+              ...(segment.repair?.isolateFailures ? { isolateFailures: true } : {}),
               ...(segment.repair?.likeness ? { likeness: true } : {}),
               // trim segments only put the first target seconds into the output, not rounded: comparing more would include the next shot that gets cut, less would miss the last frames.
               // stretch segments use the whole clip, so compare over the model duration.
@@ -395,7 +396,9 @@ async function runSteps(deps: RunnerDeps, jobId: string, step: StepRunner): Prom
   };
   // Run the installed adapter's local schema validator before any paid image preparation.
   const ready =
-    !adapter.validate && !setup.sheets?.length
+    !adapter.validate &&
+    !setup.sheets?.length &&
+    !Object.values(setup.checks ?? {}).some((check) => check.isolateFailures)
       ? true
       : await step.do('preflight', async () => {
           const job = await activeJob(deps.db, jobId);
@@ -409,6 +412,31 @@ async function runSteps(deps: RunnerDeps, jobId: string, step: StepRunner): Prom
               );
             for (let index = 0; index < partIds.length; index++)
               adapter.validate?.(submitInput(job, index, true));
+            // Validate all possible single-person repairs before any paid preparation, including
+            // secondary appearances of the same person. Only the seed changes between attempts.
+            const model = deps.models.find((m) => m.id === job.modelId)!;
+            for (const segment of model.effect?.segments ?? []) {
+              const repair = segment.repair;
+              if (!repair || !setup.checks?.[segment.id]?.isolateFailures) continue;
+              const part = partsOf(job, model).find((p) => p.id === segment.id);
+              if (!part) continue;
+              if (!resolvedRepairUrl(deps.fileUrl?.(`jobs/${jobId}/repair-${segment.id}-0.mp4`)))
+                throw new UpstreamError('invalid_repair_reference', 'repair needs public file URLs', false);
+              for (const { slots, shots } of shotGroups(repair.shots)) {
+                for (const slot of slots.filter((s) => part.slots?.includes(s))) {
+                  adapter.validate?.(
+                    repairInput(
+                      repair,
+                      { slots: [slot], shots },
+                      part.kinds ?? {},
+                      'https://preflight.invalid/repair.mp4',
+                      [preflightUrl(slot)],
+                      0,
+                    ),
+                  );
+                }
+              }
+            }
             return true;
           } catch (error) {
             if (!(error instanceof UpstreamError) || error.retryable) throw error;

@@ -6,12 +6,14 @@ import type { SiteConfig } from '@shipwords/core/site';
 import { eq } from 'drizzle-orm';
 import { ALERT_LIST } from './failures';
 import type { StoredOutput } from './lifecycle';
+import type { ModelDefinition } from './models';
+import { outputLink } from './output-links';
 import type { JobRow } from './schema';
 
 /** Public link of a job's first output, or null. */
-function firstOutputUrl(job: JobRow, baseURL: string): string | null {
+function firstOutputUrl(job: JobRow, baseURL: string, models?: readonly ModelDefinition[]): string | null {
   const [first] = job.outputsJson ? (JSON.parse(job.outputsJson) as StoredOutput[]) : [];
-  return first ? `${baseURL}/files/${first.key}` : null;
+  return first ? `${baseURL}/files/${outputLink(job, first, 0, models)}` : null;
 }
 
 /**
@@ -19,6 +21,7 @@ function firstOutputUrl(job: JobRow, baseURL: string): string | null {
  * Sent in English to the address in REVIEW_EMAIL; the user isn't told anything beyond their normal result email.
  */
 export function emailReview(options: {
+  models?: readonly ModelDefinition[];
   email: Mailer;
   from: string;
   to: string;
@@ -27,7 +30,7 @@ export function emailReview(options: {
 }) {
   const { email, from, to, site, baseURL } = options;
   return async (job: JobRow, reasons: readonly string[]) => {
-    const result = firstOutputUrl(job, baseURL);
+    const result = firstOutputUrl(job, baseURL, options.models);
     const lines = [
       `Job ${job.id} (${job.modelId}) was delivered but needs a look:`,
       ...reasons.map((reason) => `- ${reason}`),
@@ -93,6 +96,7 @@ export function emailFailures(options: {
  * The copy follows the site's defaultLocale.
  */
 export function emailOnFinish(options: {
+  models?: readonly ModelDefinition[];
   db: Db;
   email: Mailer;
   from: string;
@@ -114,7 +118,7 @@ export function emailOnFinish(options: {
       });
       return;
     }
-    const resultURL = firstOutputUrl(job, baseURL) ?? `${baseURL}/`;
+    const resultURL = firstOutputUrl(job, baseURL, options.models) ?? `${baseURL}/`;
     await email.send({
       to: row.email,
       from: sender,

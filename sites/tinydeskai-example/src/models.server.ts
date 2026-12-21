@@ -242,6 +242,7 @@ export default serverModels(catalog, {
             maxCost: '0.40',
             rounds: 5,
             onMiss: 'deliver',
+            isolateFailures: true,
             shots: [
               ['keys', 'backLeft', 'backRight'],
               ['lead'],
@@ -267,6 +268,7 @@ export default serverModels(catalog, {
       ],
       // Output: the original song from 1.375–19.063 s of the viral clip, 720×1280, 24 fps.
       compose: {
+        stableLinks: true,
         audio: 'assets/tinydesk/song.m4a',
         audioStart: 1.375,
         audioDuration: 17.688,

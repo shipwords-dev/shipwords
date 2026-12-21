@@ -58,7 +58,7 @@ export async function markSubmitted(
 }
 
 /** upstream_job_id stores upstream task IDs comma-separated in segment order; a single-part job has one ID. */
-/** Placeholder ID recorded in a segment slot when the upstream rejects a prep submit: no upstream task, never polled or canceled. */
+/** Placeholder for a rejected prep or isolated repair submit: no upstream task, never polled or canceled. */
 export const SKIPPED_UPSTREAM = 'skipped:';
 
 export function upstreamIds(job: Pick<JobRow, 'upstreamJobId'>): string[] {

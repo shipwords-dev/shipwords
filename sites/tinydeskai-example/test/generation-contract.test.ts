@@ -570,8 +570,9 @@ describe('generation contract: site config → real order handler and runner →
     const passes = upstream.submits
       .map((s) => s.input)
       .filter((s) => s.upstreamModel === 'pruna/p-video-replace');
-    // The fake keeps scoring 0.18, so every round goes to back right, then the best version is delivered.
-    expect(passes).toHaveLength(repair.rounds);
+    // Two attempts with no progress on this one position exhaust the per-target limit.
+    expect(repair.isolateFailures).toBe(true);
+    expect(passes).toHaveLength(2);
     for (const pass of passes) {
       expect(pass.prompt).toMatch(
         /^Replace the backing singer standing at the back right with the person from reference image 1\./,
@@ -593,6 +594,7 @@ describe('generation contract: site config → real order handler and runner →
     const sent = upstream.submits.map((s) => s.input);
     expect(sent.filter((s) => s.upstreamModel === 'pruna/p-video-replace')).toHaveLength(repair.rounds);
     expect(sent).toHaveLength(10 + 1 + repair.rounds);
+    expect(new Set(sent.slice(11).map((s) => s.references[1]!.url)).size).toBe(5);
     expect(sent.reduce((sum, s) => sum + cents(s.maxCost), 0)).toBeLessThanOrEqual(cents(model.maxCost));
   });
 

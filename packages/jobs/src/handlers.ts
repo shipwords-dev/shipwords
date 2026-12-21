@@ -29,6 +29,7 @@ import {
   sanitizeParameters,
 } from './models';
 import { objectResponse } from './object-range';
+import { latestVideoKey, outputLink, stableVideos } from './output-links';
 import { type JobRow, jobRuns, jobSteps, jobs } from './schema';
 import { type ObjectStore, storeFromEnv } from './store';
 
@@ -53,7 +54,7 @@ interface CreateBody {
   recaptchaToken?: string;
 }
 
-export function publicJob(job: JobRow, baseURL: string) {
+export function publicJob(job: JobRow, baseURL: string, models?: readonly ModelDefinition[]) {
   const outputs = job.outputsJson ? (JSON.parse(job.outputsJson) as StoredOutput[]) : [];
   return {
     id: job.id,
@@ -61,8 +62,8 @@ export function publicJob(job: JobRow, baseURL: string) {
     status: job.status,
     prompt: job.prompt,
     costCredits: job.costCredits,
-    outputs: outputs.map((output) => ({
-      url: `${baseURL}/files/${output.key}`,
+    outputs: outputs.map((output, i) => ({
+      url: `${baseURL}/files/${outputLink(job, output, i, models)}`,
       mediaType: output.mediaType,
     })),
     // Code only: the stored message holds internal detail (exceptions, upstream replies, check scores) and stays in the database and logs.
@@ -97,6 +98,7 @@ export function createJobs(core: Core, models: readonly ModelDefinition[], optio
   let configured: ObjectStore | null = options.store ?? null;
   const store = () => (configured ??= storeFromEnv(env()));
   const baseURL = () => (env().APP_URL ?? core.site.url).replace(/\/$/, '');
+  const present = (job: JobRow) => publicJob(job, baseURL(), models);
 
   /** Identity of the current request: signed-in user, or a guest with a signed cookie. Signed-in users also claim this device's guest jobs. */
   async function identity(request: Request) {
@@ -220,7 +222,7 @@ export function createJobs(core: Core, models: readonly ModelDefinition[], optio
           await enqueueRun(core.db, job.id);
           wake();
         }
-        return json({ job: publicJob((await loadJob(core.db, job.id))!, baseURL()) }, { status: 200 });
+        return json({ job: present((await loadJob(core.db, job.id))!) }, { status: 200 });
       }
       if (idempotent) {
         const existing = await loadJob(core.db, jobId);
@@ -269,7 +271,7 @@ export function createJobs(core: Core, models: readonly ModelDefinition[], optio
         const job = (await loadJob(core.db, jobId))!;
         if (idempotent) return resume(job);
         wake();
-        return json({ job: publicJob(job, baseURL()) }, { status: 201 });
+        return json({ job: present(job) }, { status: 201 });
       }
 
       if (!model.guest) return errorResponse(401, 'login_required', 'Sign in to use this model.');
@@ -302,13 +304,13 @@ export function createJobs(core: Core, models: readonly ModelDefinition[], optio
         });
       const job = (await loadJob(core.db, jobId))!;
       wake();
-      return withCookie(json({ job: publicJob(job, baseURL()) }, { status: 201 }), decision.setCookie);
+      return withCookie(json({ job: present(job) }, { status: 201 }), decision.setCookie);
     },
 
     /** GET /api/jobs/<id> */
     async get(request: Request, jobId: string): Promise<Response> {
       const job = await ownedJob(request, jobId);
-      return job ? json({ job: publicJob(job, baseURL()) }) : errorResponse(404, 'job_not_found');
+      return job ? json({ job: present(job) }) : errorResponse(404, 'job_not_found');
     },
 
     /** GET /api/jobs: recent jobs, to resume in-flight jobs after a refresh and show history. */
@@ -318,7 +320,7 @@ export function createJobs(core: Core, models: readonly ModelDefinition[], optio
       const owner = user ? eq(jobs.userId, user.id) : and(eq(jobs.guestId, guestId!), isNull(jobs.userId));
       const rows = await core.db.select().from(jobs).where(owner).orderBy(desc(jobs.createdAt)).limit(30);
       const healed = await Promise.all(rows.map(healStale));
-      return json({ jobs: healed.map((row) => publicJob(row, baseURL())) });
+      return json({ jobs: healed.map(present) });
     },
 
     /** POST /api/jobs/<id>/cancel: only before the job reaches the upstream; after that it keeps going and delivers (409 job_started). */
@@ -360,7 +362,7 @@ export function createJobs(core: Core, models: readonly ModelDefinition[], optio
         // The job read before canceling may not list every segment yet; use the record after canceling so a just-submitted segment isn't missed.
         if (adapter) await cancelAll(adapter, upstreamIds(updated));
       }
-      return json({ job: updated ? publicJob(updated, baseURL()) : null });
+      return json({ job: updated ? present(updated) : null });
     },
 
     /** POST /api/uploads: upload one reference image, returns a site path. Open to users and guests, rate-limited per IP per day. */
@@ -407,12 +409,12 @@ export function createJobs(core: Core, models: readonly ModelDefinition[], optio
 
     /**
      * GET /files/<key>: read outputs and uploads from the object store. Keys contain a random ID and can't be enumerated. An output replaced by hand
-     * after a redo (tools/replace-output.mjs) gets a new key, <n>-r<timestamp>.<ext>, since outputs are cached as immutable.
+     * after a redo gets a new key. Stable video links and their legacy aliases always read the current pair.
      */
     async file(request: Request, key: string): Promise<Response> {
       // assets/ holds site-provided assets (effect reference videos etc.); file names are chosen by the site, read-only.
       if (
-        !/^(jobs\/job_[a-z0-9]+\/(\d+(-r\d+)?\.[a-z0-9]+|repair-[a-z0-9_-]+-\d+\.mp4|prep-[A-Za-z0-9_-]+-[0-3]\.png)|uploads\/up_[a-z0-9]+\.(png|jpg|webp)|assets\/[a-z0-9][a-z0-9/_-]*\.(mp4|mp3|png|jpg|webp))$/.test(
+        !/^(jobs\/job_[a-z0-9]+\/(latest-[01]\.mp4|\d+(-r\d+)?\.[a-z0-9]+|repair-[a-z0-9_-]+-\d+\.mp4|prep-[A-Za-z0-9_-]+-[0-3]\.png)|uploads\/up_[a-z0-9]+\.(png|jpg|webp)|assets\/[a-z0-9][a-z0-9/_-]*\.(mp4|mp3|png|jpg|webp))$/.test(
           key,
         ) ||
         key.includes('..')
@@ -422,17 +424,23 @@ export function createJobs(core: Core, models: readonly ModelDefinition[], optio
       // Outputs are only served after the job succeeds: if a cancel lands between "stored" and "marked succeeded", the user was refunded and must not get the result.
       // Repair inputs (the frames a repair pass hands the upstream) are only served while the job runs.
       const jobId = key.startsWith('jobs/') ? key.split('/')[1] : null;
-      const status = jobId ? (await loadJob(core.db, jobId))?.status : null;
+      const job = jobId ? await loadJob(core.db, jobId) : null;
       const intermediate = key.includes('/repair-') || key.includes('/prep-');
-      if (jobId && status !== (intermediate ? 'submitted' : 'succeeded'))
+      if (jobId && job?.status !== (intermediate ? 'submitted' : 'succeeded'))
         return errorResponse(404, 'not_found');
+      const stable = job && !intermediate && stableVideos(job, models);
+      if (stable) {
+        const current = await latestVideoKey(core.db, store(), job, key);
+        if (!current) return errorResponse(404, 'not_found');
+        key = current;
+      } else if (jobId && key.includes('/latest-')) return errorResponse(404, 'not_found');
       const head = await store().head(key);
       if (!head) return errorResponse(404, 'not_found');
       const headers = new Headers();
       if (head.contentType) headers.set('content-type', head.contentType);
       if (head.contentDisposition) headers.set('content-disposition', head.contentDisposition);
       // Customer uploads are deleted by a lifecycle rule after a few days; a cached copy must not outlive that, so they are never cached.
-      const uncached = intermediate || key.startsWith('uploads/');
+      const uncached = stable || intermediate || key.startsWith('uploads/');
       headers.set('cache-control', uncached ? 'no-store' : 'public, max-age=31536000, immutable');
       // Byte ranges: iPhone Safari needs 206 to play stored videos.
       return (await objectResponse(store(), key, request, headers)) ?? errorResponse(404, 'not_found');

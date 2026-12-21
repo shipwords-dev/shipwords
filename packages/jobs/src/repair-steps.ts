@@ -3,6 +3,7 @@ import {
   appendUpstreamJob,
   cancelAll,
   loadJob,
+  SKIPPED_UPSTREAM,
   type StoredOutput,
   upstreamIds,
 } from './lifecycle';
@@ -11,15 +12,20 @@ import {
   checkPoints,
   checkWindows,
   fitAspect,
+  improvesRepair,
   judgeCheck,
   judgeLikeness,
   likenessAsks,
   likenessShots,
   missedAfterLikeness,
+  nextIsolatedPass,
   nextRepairPass,
   photoOf,
   type RepairPass,
   repairInput,
+  repairTarget,
+  repairTargets,
+  resolvedRepairUrl,
   shotFrames,
 } from './repair';
 import type { RunnerDeps, StepRunner } from './runner';
@@ -38,6 +44,8 @@ export interface SegmentCheck {
   seconds: number;
   /** The segment has repair passes; missing on loads cached by older versions, whose missed swaps are refunded as before. */
   repair?: boolean;
+  /** Pinned at load: a replay must not change which task a cached round belongs to. */
+  isolateFailures?: boolean;
   /**
    * The segment has a likeness check (repair.likeness); missing on loads cached by older versions. A job already in its repair passes
    * when likeness shipped must not start checking it on replay: a new miss would change which pass its cached steps belong to.
@@ -90,6 +98,23 @@ interface Likeness {
 }
 
 const NO_LIKENESS: Likeness = { missed: [], passed: [], swapped: [] };
+
+function rejectedInput(code: string): boolean {
+  return code === 'YIR_INPUT_REJECTED' || code === 'YIR_CONTENT_REJECTED';
+}
+
+/** A new paid attempt needs a confirmed terminal execution failure AND a final zero bill. */
+async function freeFailure(adapter: UpstreamAdapter, id: string): Promise<boolean> {
+  if (!adapter.cost) return false;
+  try {
+    const status = await adapter.poll(id, 0);
+    if (status.state !== 'failed' || status.code !== 'YIR_EXECUTION_FAILED') return false;
+    const cost = await adapter.cost(id);
+    return cost.settled && /^0(?:\.0+)?$/.test(cost.usd);
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Filled slots of a composed video that don't look enough like their photos (repair.likeness), each scored on the face in its spot over
@@ -214,6 +239,11 @@ export async function repairOutputs(
   if (first.swapped.length > 0)
     deps.log?.('faces swapped between slots', { jobId, part: partId, slots: first.swapped });
   if (missed.length === 0) return composed;
+  const isolated = check.isolateFailures && repair.onMiss === 'deliver';
+  let likeness = first;
+  let targets = isolated ? repairTargets(repair, missed, where, first) : [];
+  const blocked = new Set<string>();
+  const failures: string[] = [];
   /** Copy a version over the compose keys (the delivered outputs). */
   const deliver = (stepName: string, song: string, quiet: string) =>
     step.do(stepName, async () => {
@@ -250,7 +280,7 @@ export async function repairOutputs(
     ctx.review(
       `${partId}: delivered with ${best.missed.join(', ') || 'nobody'} not swapped or not like their photo` +
         (best.swapped.length ? ` (${best.swapped.join(', ')} on another person's face)` : '') +
-        ` after ${why}`,
+        ` after ${[why, ...failures].join('; ')}`,
     );
     // A pass can still be running upstream (the deadline passed while polling it): cancel it as a failure would, so it stops billing.
     await step.do(`repair:${partId}:cancel-passes`, async () => {
@@ -281,7 +311,9 @@ export async function repairOutputs(
       // or a resume after the planner or the timeline (cuts, frame size) changed, must put that clip back into the same frames.
       // Rounds cached before this step existed plan again with the current rules; deploy such a change when no job is between repair steps.
       const planned = await step.do(`${label}:pass`, async () => {
-        const pass = nextRepairPass(repair, job.slots, missed, passes, where, focus());
+        const pass = isolated
+          ? nextIsolatedPass(targets, passes, blocked)
+          : nextRepairPass(repair, job.slots, missed, passes, where, focus());
         if (!pass) return null;
         return {
           pass,
@@ -297,7 +329,10 @@ export async function repairOutputs(
           },
         };
       });
-      if (!planned) return giveUp('no pass covers them', notApplied('no pass covers them'));
+      if (!planned) {
+        const why = isolated ? 'no more eligible repairs' : 'no pass covers them';
+        return giveUp(why, notApplied(why));
+      }
       const { pass } = planned;
       passes.push(pass);
       const cut = { jobId, key: current, ...planned.geometry };
@@ -332,6 +367,11 @@ export async function repairOutputs(
           round,
         );
         try {
+          if (isolated) {
+            if (!input.references.every(({ url }) => resolvedRepairUrl(url)))
+              return { rejected: 'invalid_repair_reference' };
+            adapter.validate?.(input);
+          }
           const { upstreamJobId } = await adapter.submit(input, `${jobId}:${partId}:repair:${round}`);
           if (await appendUpstreamJob(deps.db, jobId, position, upstreamJobId, deps.fence))
             return { upstreamJobId };
@@ -346,7 +386,16 @@ export async function repairOutputs(
           // A late error from an attempt another one already got past must not end the pass.
           const now = await recorded();
           if (now) return now;
-          if (error instanceof UpstreamError && !error.retryable) return { rejected: error.code };
+          if (error instanceof UpstreamError && !error.retryable) {
+            if (!isolated || !rejectedInput(error.code)) return { rejected: error.code };
+            // Keep the next round's position contiguous even when no task was created. A replay
+            // that recovers this placeholder must never poll it or count it as a real charge.
+            const skipped = SKIPPED_UPSTREAM + error.code;
+            if (await appendUpstreamJob(deps.db, jobId, position, skipped, deps.fence))
+              return { upstreamJobId: skipped };
+            const winner = await recorded();
+            if (winner) return winner;
+          }
           throw error;
         }
       });
@@ -356,11 +405,31 @@ export async function repairOutputs(
         const why = `pass ${round} rejected: ${submitted.rejected}`;
         return giveUp(why, notApplied(why));
       }
+      const target = repairTarget(pass);
+      if (isolated && submitted.upstreamJobId.startsWith(SKIPPED_UPSTREAM)) {
+        blocked.add(target);
+        failures.push(`${target} rejected: ${submitted.upstreamJobId.slice(SKIPPED_UPSTREAM.length)}`);
+        continue;
+      }
       const result = await pollUntilDone(submitted.upstreamJobId, label);
       if (result.state === 'stopped') return null;
       if (result.state === 'timeout') return giveUp('timed out', timeOut);
       if (result.state === 'failed' || !result.files[0]) {
         const why = `pass ${round} failed: ${result.state === 'failed' ? result.code : 'no output'}`;
+        if (isolated) {
+          const execution = result.state === 'failed' && result.code === 'YIR_EXECUTION_FAILED';
+          // Unknown or shared configuration failures stop the run rather than spending on the same fault.
+          if (result.state === 'failed' && !execution && !rejectedInput(result.code))
+            return giveUp(why, notApplied(why));
+          const retry =
+            execution &&
+            round + 1 < repair.rounds &&
+            passes.filter((prior) => repairTarget(prior) === target).length === 1 &&
+            (await step.do(`${label}:free-failure`, () => freeFailure(adapter, submitted.upstreamJobId)));
+          if (!retry) blocked.add(target);
+          failures.push(`${target} ${why}`);
+          continue;
+        }
         return giveUp(why, notApplied(why));
       }
       const file = result.files[0];
@@ -384,15 +453,13 @@ export async function repairOutputs(
         await deps.bucket.put(work(`${round}-silent`), quiet, meta);
         return { song: work(`${round}-song`), silent: work(`${round}-silent`) };
       });
-      current = patched.song;
-      silent = patched.silent;
       const slots = job.slots.filter((slot) => check.faces![slot]);
       const { points, owners } = checkPoints(check.faces!, slots);
       const scores = await step
         .do(`${label}:check`, () =>
           deps.composer!.faces({
             jobId,
-            key: current,
+            key: patched.song,
             originalKey: check.original!,
             points,
             seconds: segment.target!,
@@ -409,12 +476,21 @@ export async function repairOutputs(
           ),
         );
       deps.log?.('repair pass checked', { jobId, part: partId, round, pass, scores });
-      const unlikeNow = await unlike(ctx, `${label}:likeness`, partId, index, current);
+      const unlikeNow = await unlike(ctx, `${label}:likeness`, partId, index, patched.song);
       const judged = judgeCheck(check.faces!, slots, scores, check.maxSimilarity, cuts);
+      const candidate = missedAfterLikeness(job.slots, judged.missed, unlikeNow, judged.where, scored);
+      if (isolated) {
+        const remaining = repairTargets(repair, candidate, judged.where, unlikeNow);
+        if (!improvesRepair(targets, remaining, likeness, unlikeNow)) continue;
+        targets = remaining;
+        likeness = unlikeNow;
+      }
+      current = patched.song;
+      silent = patched.silent;
       where = judged.where;
-      missed = missedAfterLikeness(job.slots, judged.missed, unlikeNow, where, scored);
+      missed = candidate;
       unlikeMissed = unlikeNow.missed;
-      if (missed.length < best.missed.length)
+      if (isolated || missed.length < best.missed.length)
         best = { song: current, silent, missed, swapped: unlikeNow.swapped };
       if (missed.length > 0) continue;
       return (await deliver(`${label}:deliver`, current, silent)) ? composed : null;

@@ -57,12 +57,12 @@ export function runnerDeps(
     // Served by the site's /files route (handlers.ts file), the same origin the upload URLs use.
     ...(baseURL ? { fileUrl: (key: string) => `${baseURL}/files/${key}` } : {}),
     ...(site && options.emails !== false && from
-      ? { notify: emailOnFinish({ db, email: mailer, from, site, baseURL: baseURL! }) }
+      ? { notify: emailOnFinish({ db, email: mailer, from, site, models, baseURL: baseURL! }) }
       : {}),
     ...(describe ? { describe } : {}),
     ...(site && from && env.REVIEW_EMAIL
       ? {
-          review: emailReview({ email: mailer, from, to: env.REVIEW_EMAIL, site, baseURL: baseURL! }),
+          review: emailReview({ email: mailer, from, to: env.REVIEW_EMAIL, site, models, baseURL: baseURL! }),
           failures: emailFailures({ email: mailer, from, to: env.REVIEW_EMAIL, site }),
         }
       : {}),

@@ -174,6 +174,8 @@ export interface EffectRepair {
    * or a miss that can't be repaired at all also delivers the render instead of refunding.
    */
   onMiss?: 'refund' | 'deliver';
+  /** Deliver-only whole-frame repairs: isolate provider failures and limit attempts per person and shot group. */
+  isolateFailures?: boolean;
   /**
    * Slots visible in each shot, one entry per shot (cuts split the segment into cuts.length + 1 shots), at most 3 per shot. Shots with the
    * same slots form a group that one pass re-renders together for one slot, with that slot's photo; several missed slots in a group get
@@ -323,6 +325,8 @@ export function referenceVideoOf(segment: EffectSegment, filled: readonly string
 
 /** Compose config: segments are stitched in order into one video, mixed with the original track, plus a silent version. */
 export interface EffectCompose {
+  /** Serve the latest song and silent video through stable URLs, including legacy numbered links. */
+  stableLinks?: boolean;
   /** Original track (R2 key), cut audioDuration seconds starting at audioStart. */
   audio: string;
   audioStart: number;
@@ -649,6 +653,8 @@ function validateRepair(modelId: string, effect: EffectSpec, segment: EffectSegm
     throw new Error(`${where} needs check, cuts and compose with a single segment`);
   if (!Number.isInteger(repair.rounds) || repair.rounds < 1 || repair.rounds > 5)
     throw new Error(`${where}.rounds must be 1–5`);
+  if (repair.isolateFailures && (repair.onMiss !== 'deliver' || repair.crops))
+    throw new Error(`${where}.isolateFailures needs onMiss 'deliver' and whole-frame passes`);
   if (!(Math.round(Number(repair.maxCost) * 100) > 0)) throw new Error(`${where} needs a positive maxCost`);
   const shots = repair.shots;
   if (

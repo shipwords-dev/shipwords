@@ -104,6 +104,79 @@ export interface RepairPass {
   crop?: CropBox;
 }
 
+/** The SDK validates reference shapes but also accepts strings that are not usable media URLs. */
+export function resolvedRepairUrl(value: string | undefined): boolean {
+  if (!value || !/^https?:\/\//i.test(value) || !URL.canParse(value)) return false;
+  const url = new URL(value);
+  return !url.hostname.endsWith('.invalid') && !url.username && !url.password;
+}
+
+/** A person in a group of shots. A wide shot and a partial appearance in a close-up are separate problems. */
+export function repairTarget(pass: RepairPass): string {
+  return `${pass.slots[0]}:${pass.shots.join(',')}`;
+}
+
+/** One pass per unresolved person/group. Only check points in the scored shots can be cleared by likeness. */
+export function repairTargets(
+  repair: EffectRepair,
+  missed: readonly string[],
+  where: Readonly<Record<string, readonly number[]>>,
+  likeness: { missed: readonly string[]; passed: readonly string[] },
+): RepairPass[] {
+  const groups = shotGroups(repair.shots);
+  const scored = likenessShots(repair);
+  return missed.flatMap((slot) => {
+    const seen = (where[slot] ?? []).filter(
+      (shot) => !likeness.passed.includes(slot) || !scored[slot]?.includes(shot),
+    );
+    const focus = likeness.missed.includes(slot) ? [...seen, ...(scored[slot] ?? [])] : seen;
+    return groups
+      .filter(
+        (group) =>
+          group.slots.includes(slot) && (!focus.length || group.shots.some((s) => focus.includes(s))),
+      )
+      .map(({ shots }) => ({ slots: [slot], shots }));
+  });
+}
+
+/** Give each person a turn before secondary appearances, then retry each target at most once. */
+export function nextIsolatedPass(
+  targets: readonly RepairPass[],
+  done: readonly RepairPass[],
+  blocked: ReadonlySet<string>,
+): RepairPass | null {
+  const tried = done.map(repairTarget);
+  const newPerson = targets.find(
+    (pass) => !blocked.has(repairTarget(pass)) && done.every((prior) => prior.slots[0] !== pass.slots[0]),
+  );
+  if (newPerson) return newPerson;
+  for (const count of [0, 1]) {
+    const next = targets.find((pass) => {
+      const key = repairTarget(pass);
+      return !blocked.has(key) && tried.filter((id) => id === key).length === count;
+    });
+    if (next) return next;
+  }
+  return null;
+}
+
+/** Never use an unscored or regressed candidate as the input to a later repair. */
+export function improvesRepair(
+  previous: readonly RepairPass[],
+  candidate: readonly RepairPass[],
+  before: { missed: string[]; passed: string[]; swapped: string[] },
+  after: { missed: string[]; passed: string[]; swapped: string[] },
+): boolean {
+  const pending = new Set(previous.map(repairTarget));
+  return (
+    candidate.length < previous.length &&
+    candidate.every((pass) => pending.has(repairTarget(pass))) &&
+    before.passed.every((slot) => after.passed.includes(slot)) &&
+    before.missed.every((slot) => after.missed.includes(slot) || after.passed.includes(slot)) &&
+    after.swapped.every((slot) => before.swapped.includes(slot))
+  );
+}
+
 /**
  * The upstream request of one repair pass: the cut-out shots (with their soundtrack) as reference_video and the photo of each slot the
  * pass replaces as reference_image, in the pass's slot order. A new seed each pass: the same frames with the same seed may come back the same.
