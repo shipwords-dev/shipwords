@@ -106,6 +106,8 @@ export async function appendUpstreamJob(
 export interface StoredOutput {
   key: string;
   mediaType: string;
+  /** The initial numbered video, retained across manual replacements and worker step cleanup. */
+  originalKey?: string;
 }
 
 export async function markSucceeded(

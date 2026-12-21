@@ -481,7 +481,11 @@ export async function repairOutputs(
       const candidate = missedAfterLikeness(job.slots, judged.missed, unlikeNow, judged.where, scored);
       if (isolated) {
         const remaining = repairTargets(repair, candidate, judged.where, unlikeNow);
-        if (!improvesRepair(targets, remaining, likeness, unlikeNow)) continue;
+        if (
+          candidate.some((slot) => !missed.includes(slot)) ||
+          !improvesRepair(targets, remaining, likeness, unlikeNow)
+        )
+          continue;
         targets = remaining;
         likeness = unlikeNow;
       }

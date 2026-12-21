@@ -128,6 +128,44 @@ describe('replaceable composed outputs', () => {
     expect((await get('latest-0.mp4', { headers: { range: 'bytes=4-' } })).status).toBe(416);
   });
 
+  it.each(['saved', 'legacy step', 'legacy store'])(
+    'keeps multiple files per segment distinct after step cleanup (%s)',
+    async (mode) => {
+      // One video segment produced two files before the composer wrote files 2 and 3.
+      const { id, store, dir, get, redo } = await fixture(2);
+      await store.put(`${dir}1.mp4`, 'private', { contentType: 'video/mp4' });
+      if (mode !== 'legacy step') await db.delete(jobSteps).where(eq(jobSteps.runId, id));
+      const bytes = async (key: string) => {
+        const response = await get(key);
+        expect(response.status).toBe(200);
+        return [...new Uint8Array(await response.arrayBuffer())];
+      };
+      expect(await bytes('latest-0.mp4')).toEqual([1, 0]);
+      expect(await bytes('latest-1.mp4')).toEqual([1, 1]);
+      await redo(0, 7);
+      await redo(1, 8);
+      await redo(0, 9);
+      const old = [
+        { key: `${dir}0-r9.mp4`, mediaType: 'video/mp4' },
+        { key: `${dir}1-r8.mp4`, mediaType: 'video/mp4' },
+      ];
+      if (mode !== 'saved')
+        await db
+          .update(jobs)
+          .set({ outputsJson: JSON.stringify(old) })
+          .where(eq(jobs.id, id));
+      else
+        expect(JSON.parse((await loadJob(db, id))!.outputsJson!)).toEqual(
+          old.map((o, i) => ({ ...o, originalKey: `${dir}${i + 2}.mp4` })),
+        );
+      expect((await get('1.mp4')).status).toBe(404);
+      expect(await bytes('2.mp4')).toEqual([9, 0, 42]);
+      expect(await bytes('3.mp4')).toEqual([8, 1, 42]);
+      expect(await bytes('latest-0.mp4')).toEqual([9, 0, 42]);
+      expect(await bytes('latest-1.mp4')).toEqual([8, 1, 42]);
+    },
+  );
+
   it('makes both user and review email links follow the replaced song', async () => {
     const { id, dir, store, get, redo } = await fixture();
     const mail: string[] = [];
@@ -194,7 +232,13 @@ describe('replaceable composed outputs', () => {
       await store.put(key, 'private', { contentType: 'video/mp4' });
       await db
         .update(jobs)
-        .set({ status: 'succeeded', outputsJson: JSON.stringify([{ key, mediaType: 'video/mp4' }]) })
+        .set({
+          status: 'succeeded',
+          outputsJson: JSON.stringify([
+            { key, mediaType: 'video/mp4' },
+            { key: `${dir}2.mp4`, mediaType: 'video/mp4' },
+          ]),
+        })
         .where(eq(jobs.id, id));
       expect((await get('latest-0.mp4')).status).toBe(404);
     }

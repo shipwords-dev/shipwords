@@ -63,7 +63,7 @@ describe('replace a delivered output', () => {
     expect(await store.head(`jobs/${id}/1-r7.mp4`)).toMatchObject({ size: 3, contentType: 'video/mp4' });
     expect(JSON.parse((await loadJob(db, id))!.outputsJson!)).toEqual([
       { key: `jobs/${id}/0.mp4`, mediaType: 'video/mp4' },
-      { key: `jobs/${id}/1-r7.mp4`, mediaType: 'video/mp4' },
+      { key: `jobs/${id}/1-r7.mp4`, originalKey: `jobs/${id}/1.mp4`, mediaType: 'video/mp4' },
     ]);
   });
 

@@ -1042,11 +1042,12 @@ describe('effect compose', () => {
       const missed = [0.8, 0.9, 0.1];
       const front = [0.8, 0.1, 0.1];
       const clean = [0.1, 0.1, 0.1];
-      async function isolatedJob(likeness?: Record<string, number>) {
+      async function isolatedJob(likeness?: Record<string, number>, shots = repair.shots) {
         const { jobId, userId, adapter } = await repairJob();
         const composer = new FakeComposer();
         const isolated = {
           ...repair,
+          shots,
           crops: undefined,
           onMiss: 'deliver' as const,
           isolateFailures: true,
@@ -1168,6 +1169,21 @@ describe('effect compose', () => {
         expect(prompts()).toEqual(['replace edge', 'replace edge']);
         expect(composer.extracts.map((e) => e.key)).toEqual(Array(2).fill(`jobs/${jobId}/1.mp4`));
         expect((await loadJob(db, jobId))!.errorMessage).toBeNull();
+      });
+
+      it('checks every applicable group for an untimed point outside its slot and rejects a newly missed person', async () => {
+        // edge has no timestamp and appears only in shot 2. Its original check therefore covered the full clip.
+        const shots = [['front'], ['solo'], ['front', 'edge']];
+        const first = await isolatedJob(undefined, shots);
+        first.composer.scores = [[0.1, 0.8, 0.1], clean];
+        await runGeneration(first.run, first.jobId, durableSteps());
+        expect(first.prompts()).toEqual(['replace edge']);
+        expect(first.composer.extracts[0]!.ranges).toEqual([[4 * 24, 6 * 24]]);
+        const second = await isolatedJob(undefined, shots);
+        second.composer.scores = [front, [0.1, 0.8, 0.1], clean];
+        await runGeneration(second.run, second.jobId, durableSteps());
+        expect(second.prompts()).toEqual(['replace front', 'replace front']);
+        expect(second.composer.extracts.every((e) => e.key === `jobs/${second.jobId}/1.mp4`)).toBe(true);
       });
 
       it('stops on a shared parameter fault and never spends on another attempt', async () => {

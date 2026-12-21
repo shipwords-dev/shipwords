@@ -17,7 +17,13 @@ export function replacementKey(jobId: string, index: number, extension: string, 
 export function withReplacedOutput(outputsJson: string | null, index: number, key: string): StoredOutput[] {
   const outputs = JSON.parse(outputsJson ?? 'null') as StoredOutput[] | null;
   if (!Array.isArray(outputs) || !outputs[index]) throw new Error(`the job has no output ${index}`);
-  return outputs.map((output, i) => (i === index ? { ...output, key } : output));
+  return outputs.map((output, i) => {
+    if (i !== index) return output;
+    // Several files can come from one segment. Preserve the actual number, independent of the expiring step cache.
+    const originalKey =
+      output.originalKey ?? (/^jobs\/job_[a-z0-9]+\/\d+\.mp4$/.test(output.key) ? output.key : undefined);
+    return { ...output, ...(originalKey ? { originalKey } : {}), key };
+  });
 }
 
 export interface ReplaceOutputInput {

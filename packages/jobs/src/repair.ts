@@ -129,7 +129,9 @@ export function repairTargets(
     const seen = (where[slot] ?? []).filter(
       (shot) => !likeness.passed.includes(slot) || !scored[slot]?.includes(shot),
     );
-    const focus = likeness.missed.includes(slot) ? [...seen, ...(scored[slot] ?? [])] : seen;
+    // Like checkWindows, fall back to the full set when a point has no usable shot time.
+    const unlocated = seen.some((shot) => !repair.shots[shot]?.includes(slot));
+    const focus = unlocated ? [] : likeness.missed.includes(slot) ? [...seen, ...(scored[slot] ?? [])] : seen;
     return groups
       .filter(
         (group) =>
